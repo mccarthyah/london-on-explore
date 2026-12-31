@@ -188,34 +188,36 @@ func _ground_color(x: float, z: float) -> Color:
 
 
 func _ground_base(x: float, z: float) -> Color:
+	# Albedo here is deliberately dark and saturated: the sun hits ~1.45 and the
+	# tonemapper lifts the mids, so anything above ~0.30 renders as pale grey.
 	var kind := masks.open_kind(x, z)
 	var rd := masks.river_at(x, z)
 	var d := masks.density_at(x, z)
 	var nz := Geo.noise(x, z, 130.0, 41)
 	var nz2 := Geo.noise(x, z, 34.0, 7)
 	if kind == 3:
-		return Color(0.42, 0.42, 0.40).lerp(Color(0.34, 0.35, 0.34), nz * 0.5 + 0.5)
+		return Color(0.20, 0.20, 0.19).lerp(Color(0.13, 0.14, 0.13), nz * 0.5 + 0.5)
 	if kind == 2:
-		return Color(0.16, 0.28, 0.13).lerp(Color(0.21, 0.32, 0.15), nz * 0.5 + 0.5)
+		return Color(0.09, 0.18, 0.08).lerp(Color(0.15, 0.26, 0.11), nz * 0.5 + 0.5)
 	if kind == 1:
-		return Color(0.15, 0.26, 0.12).lerp(Color(0.24, 0.33, 0.16), nz * 0.5 + 0.5)
+		return Color(0.08, 0.19, 0.07).lerp(Color(0.16, 0.30, 0.11), nz * 0.5 + 0.5)
 	if rd < 34.0:
-		return Color(0.38, 0.34, 0.26).lerp(Color(0.30, 0.28, 0.22), nz2 * 0.5 + 0.5)
+		return Color(0.20, 0.17, 0.11).lerp(Color(0.13, 0.12, 0.09), nz2 * 0.5 + 0.5)
 	if rd < 260.0:
-		return Color(0.13, 0.24, 0.11).lerp(Color(0.22, 0.31, 0.14), nz * 0.5 + 0.5)
+		return Color(0.07, 0.16, 0.06).lerp(Color(0.15, 0.27, 0.10), nz * 0.5 + 0.5)
 	if d < 0.05:
 		var c := Geo.hash2(int(floorf(x / 420.0)), int(floorf(z / 420.0)), 91)
 		var fields := [
-			Color(0.32, 0.30, 0.17), Color(0.25, 0.31, 0.14), Color(0.36, 0.34, 0.20),
-			Color(0.20, 0.27, 0.13), Color(0.30, 0.26, 0.16),
+			Color(0.20, 0.19, 0.09), Color(0.13, 0.22, 0.09), Color(0.26, 0.24, 0.13),
+			Color(0.11, 0.19, 0.08), Color(0.19, 0.16, 0.10), Color(0.16, 0.24, 0.11),
 		]
-		var f: Color = fields[int(c * 4.99)]
-		return f.lerp(Color(0.24, 0.30, 0.14), nz * 0.25 + 0.25)
-	if d < 0.3:
-		var blk := Geo.hash2(int(floorf(x / 190.0)), int(floorf(z / 190.0)), 17)
-		return Color(0.20, 0.25, 0.16).lerp(Color(0.30, 0.30, 0.27), blk * 0.55 + nz * 0.15)
+		var f: Color = fields[int(c * 5.99)]
+		return f.lerp(Color(0.13, 0.21, 0.10), nz * 0.3 + 0.25)
+	if d < 0.30:
+		var rb := Geo.hash2(int(floorf(x / 220.0)), int(floorf(z / 220.0)), 23)
+		return Color(0.11, 0.19, 0.10).lerp(Color(0.19, 0.23, 0.15), rb * 0.6 + nz * 0.2)
 	var b := Geo.hash2(int(floorf(x / 150.0)), int(floorf(z / 150.0)), 5)
-	return Color(0.30, 0.30, 0.29).lerp(Color(0.38, 0.37, 0.35), b * 0.6 + nz2 * 0.2)
+	return Color(0.15, 0.15, 0.14).lerp(Color(0.11, 0.18, 0.12), b * 0.7 + nz2 * 0.2)
 
 
 # ---------------------------------------------------------------- water
@@ -336,7 +338,11 @@ func _build_chunk(k: Vector2i) -> void:
 	mi.mesh = mesh
 	if mesh != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, mat_city)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# only the near field casts: one 2048 atlas over ~9 LOD-0 chunks is cheap,
+	# the whole city casting is not
+	mi.cast_shadow = (
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lod == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
 	add_child(mi)
 	chunks[k] = mi
 	solid[k] = boxes
@@ -367,19 +373,26 @@ func _emit_strips(st: SurfaceTool, k: Vector2i) -> void:
 		var hw: float = float(s["hw"])
 		var a: Vector2 = s["a"]
 		var b: Vector2 = s["b"]
-		var col := Color(0.17, 0.17, 0.19, 0.0)
+		var col := Color(0.10, 0.10, 0.12, 0.0)
+		var verge := 3.2
 		match cls:
 			"motorway":
-				col = Color(0.16, 0.17, 0.19, 0.0)
+				col = Color(0.09, 0.09, 0.11, 0.0)
+				verge = 7.0
 			"arterial":
-				col = Color(0.20, 0.20, 0.22, 0.0)
+				col = Color(0.11, 0.11, 0.13, 0.0)
+				verge = 5.5
 			"rail":
-				col = Color(0.24, 0.20, 0.17, 0.0)
+				col = Color(0.19, 0.16, 0.13, 0.0)
+				verge = 3.0
 			"runway":
-				col = Color(0.42, 0.43, 0.45, 0.0)
+				col = Color(0.30, 0.31, 0.33, 0.0)
+				verge = 9.0
 			_:
-				col = Color(0.22, 0.22, 0.24, 0.0)
+				col = Color(0.13, 0.13, 0.15, 0.0)
 		var pair := PackedVector2Array([a, b])
+		# the pale shoulder ribbon is what makes a road legible from 300 m up
+		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + verge, 0.045, Color(0.31, 0.29, 0.24, 0.0))
 		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw, 0.09, col)
 		if cls == "motorway" or cls == "arterial":
 			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), 0.7, 0.13, Color(0.66, 0.62, 0.40, 0.0))
@@ -472,7 +485,7 @@ func _emit_blocks(st: SurfaceTool, ox: float, oz: float, d0: float, boxes: Packe
 
 
 func _emit_local_streets(st: SurfaceTool, ox: float, oz: float, sp: float) -> void:
-	var col := Color(0.24, 0.24, 0.26, 0.0) if sp < 230.0 else Color(0.40, 0.37, 0.30, 0.0)
+	var col := Color(0.12, 0.12, 0.14, 0.0) if sp < 230.0 else Color(0.22, 0.20, 0.17, 0.0)
 	var hw := 5.5 if sp < 230.0 else 4.5
 	var i0 := int(floorf(ox / sp))
 	var j0 := int(floorf(oz / sp))
@@ -493,7 +506,10 @@ func _street_seg(st: SurfaceTool, ax: float, az: float, bx: float, bz: float, hw
 		return
 	if masks.river_at((ax + bx) * 0.5, (az + bz) * 0.5) < 42.0:
 		return
-	Geo.emit_ribbon(st, PackedVector2Array([Vector2(ax, az), Vector2(bx, bz)]), Callable(self, "road_callable_cb"), hw, 0.07, col)
+	var pair := PackedVector2Array([Vector2(ax, az), Vector2(bx, bz)])
+	var cb := Callable(self, "road_callable_cb")
+	Geo.emit_ribbon(st, pair, cb, hw + 3.0, 0.04, Color(0.28, 0.26, 0.22, 0.0))
+	Geo.emit_ribbon(st, pair, cb, hw, 0.075, col)
 
 
 func _emit_lot(st: SurfaceTool, bx: float, bz: float, sp: float, boxes: PackedFloat32Array, lod: int) -> void:

@@ -72,22 +72,37 @@ func _make_env() -> void:
 	env_p.background_mode = Environment.BG_SKY
 	env_p.sky = sky
 	env_p.ambient_light_source = Environment.AMBIENT_SOURCE_BG
-	env_p.ambient_light_energy = 1.0
+	# Sky ambient was ~1.0 on top of a 1.1 sun: Lambert * (1 + NdotL) pushed every
+	# albedo above 0.25 into the same blown-out pale bucket, which is why the
+	# ground and the asphalt were indistinguishable. Keep ambient low.
+	env_p.ambient_light_energy = 0.26
+	env_p.ambient_light_color = Color(0.58, 0.68, 0.88)
 	env_p.fog_enabled = true
 	env_p.fog_light_color = Color(0.74, 0.79, 0.85)
-	env_p.fog_density = 0.000135
-	env_p.fog_height = 240.0
-	env_p.fog_height_density = 0.35
-	env_p.fog_sky_affect = 0.35
+	env_p.fog_density = 0.000055
+	env_p.fog_height = 210.0
+	env_p.fog_height_density = 0.12
+	env_p.fog_sky_affect = 0.18
 	env_p.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env_p.adjustment_enabled = true
-	env_p.adjustment_contrast = 1.06
-	env_p.adjustment_saturation = 1.05
+	env_p.adjustment_contrast = 1.16
+	env_p.adjustment_saturation = 1.20
+	env_p.adjustment_brightness = 0.97
 	we.environment = env_p
 	add_child(we)
 	light = DirectionalLight3D.new()
 	light.name = "Sun"
-	light.shadow_enabled = false
+	# Shadows are what sells the massing from the air. GL Compatibility supports
+	# one directional light; only the near chunks are allowed to cast.
+	light.shadow_enabled = true
+	light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	# atlas size is a project setting (rendering/lights_and_shadows/directional_shadow/size),
+	# not a Light3D property in 4.x.
+	light.directional_shadow_max_distance = 700.0
+	light.directional_shadow_blend_splits = true
+	# bias lives on Light3D, not prefixed with directional_
+	light.shadow_bias = 0.028
+	light.shadow_normal_bias = 1.4
 	light.light_energy = 1.1
 	add_child(light)
 
@@ -111,8 +126,9 @@ func set_tod(v: float) -> void:
 	sky_mat.ground_horizon_color = hor.darkened(0.45)
 	sky_mat.ground_bottom_color = hor.darkened(0.72)
 	env_p.fog_light_color = hor
-	env_p.ambient_light_energy = lerpf(0.30, 1.05, dayness)
-	light.light_energy = lerpf(0.05, 1.25, dayness)
+	env_p.ambient_light_energy = lerpf(0.09, 0.30, dayness)
+	env_p.ambient_light_color = Color(0.30, 0.38, 0.62).lerp(Color(0.58, 0.68, 0.88), dayness)
+	light.light_energy = lerpf(0.04, 1.45, dayness)
 	light.light_color = Color(1.0, 0.62, 0.36).lerp(Color(1.0, 0.97, 0.92), clampf(elev * 2.2, 0.0, 1.0))
 	var azim := -90.0 + (tod / 24.0) * 360.0
 	light.rotation_degrees = Vector3(-rad_to_deg(asin(clampf(elev, -0.99, 0.99))), azim, 0.0)
@@ -260,6 +276,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.keycode:
 			KEY_H:
 				hud.toggle_ui()
+			KEY_J:
+				hud.toggle_touch()
 			KEY_M:
 				tour = false
 				player.enabled = true

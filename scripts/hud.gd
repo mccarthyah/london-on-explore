@@ -23,6 +23,8 @@ var places_panel: PanelContainer
 var time_slider: HSlider
 var ui_shown := true
 var places_shown := false
+var touch: TouchPad
+var touch_on := false
 
 
 func _ready() -> void:
@@ -31,6 +33,11 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	# added first so every other widget keeps input priority over the touch layer
+	touch = TouchPad.new()
+	touch.name = "TouchPad"
+	root.add_child(touch)
 
 	info = Label.new()
 	info.position = Vector2(16, 12)
@@ -78,6 +85,11 @@ func _ready() -> void:
 
 	_build_time()
 	_build_places()
+
+	# phones get the on-screen controls immediately; J reveals them on desktop
+	touch.visible = false
+	if DisplayServer.is_touchscreen_available():
+		_set_touch(true)
 
 
 func _build_time() -> void:
@@ -177,9 +189,58 @@ func toggle_ui() -> void:
 	root.visible = ui_shown
 
 
+## Turn the on-screen controls on/off. Touch is on by default for phones and
+## tablets; `J` toggles it on a desktop so the layout can be checked.
+func _set_touch(on: bool) -> void:
+	if touch_on == on or touch == null:
+		return
+	touch_on = on
+	touch.visible = on
+	touch.active = on
+	if player != null:
+		player.look_from_raw_touch = not on
+	if on:
+		# the stick owns the bottom-left corner, so the map moves out of it
+		minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		minimap.offset_left = -246
+		minimap.offset_top = 60
+		minimap.offset_right = -16
+		minimap.offset_bottom = 290
+		help.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		help.offset_left = 16
+		help.offset_top = 64
+		help.offset_right = 460
+		help.offset_bottom = 150
+		info.add_theme_font_size_override("font_size", 15)
+	else:
+		minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		minimap.offset_left = 16
+		minimap.offset_top = -256
+		minimap.offset_right = 256
+		minimap.offset_bottom = -16
+		help.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		help.offset_left = -360
+		help.offset_top = -150
+		help.offset_right = -16
+		help.offset_bottom = -14
+		info.add_theme_font_size_override("font_size", 13)
+
+
+func toggle_touch() -> void:
+	_set_touch(not touch_on)
+
+
+func _input(e: InputEvent) -> void:
+	# do not consume: the clock buttons and place list are real Controls and must
+	# still receive the same touch
+	if not touch_on and (e is InputEventScreenTouch or e is InputEventScreenDrag):
+		_set_touch(true)
+
+
 func _process(_dt: float) -> void:
 	if player == null or world == null:
 		return
+	touch.player = player
 	minimap.player = player
 	minimap.world = world
 	minimap.city = city
@@ -193,13 +254,16 @@ func _process(_dt: float) -> void:
 	var mode_txt := "DRONE" if player.mode == CityPlayer.Mode.DRONE else "ON FOOT"
 	info.text = "%s   |   %.0f km/h   |   alt %.0f m (%.0f m AGL)   |   %.5f%c  %.5f%c\n%s   -   %s   |   built %d/%d tiles   |   %.0f fps" % [
 		mode_txt, spd * 3.6, pos.y, pos.y - gh,
-		absf(ll.y), "N" if ll.y >= 0.0 else "S", absf(ll.x), "W" if ll.x >= 0.0 else "E",
+		absf(ll.y), "N" if ll.y >= 0.0 else "S", absf(ll.x), "W" if ll.x <= 0.0 else "E",
 		main.district_name(pos) if main != null else "", main.street_name(pos) if main != null else "",
 		world.chunks.size(), world._want, Engine.get_frames_per_second(),
 	]
 	var cov := world.coverage()
 	progress.visible = cov < 0.995
-	help.text = "click to look around\nWASD move - Shift boost - Q/E down/up\nM street / drone - P places - H hide - T river tour\n[ and ] nudge the clock"
+	if touch_on:
+		help.text = "left thumb stick to fly - drag anywhere else to look\nUP/DOWN climb - BOOST speed - MODE walk or fly\nDawn/Noon/Dusk/Night set the clock"
+	else:
+		help.text = "click to look around\nWASD move - Shift boost - Q/E down/up\nM street / drone - P places - H hide - T river tour\n[ and ] nudge the clock - J touch controls"
 
 
 class Minimap extends Control:
@@ -291,3 +355,200 @@ class Compass extends Control:
 			draw_line(Vector2(x, cy - 6), Vector2(x, cy + (6 if major else 2)), col, 2.0 if major else 1.0)
 			draw_string(ThemeDB.fallback_font, Vector2(x - 12, cy + 22), String(m[1]), HORIZONTAL_ALIGNMENT_CENTER, 24, 12 if major else 10, col)
 		draw_string(ThemeDB.fallback_font, Vector2(size.x * 0.5 - 30, cy - 18), "%03d" % int(round(hd)), HORIZONTAL_ALIGNMENT_CENTER, 60, 11, Color(1.0, 0.85, 0.6, 0.9))
+
+
+## On-screen controls for touch devices: left thumb stick, drag-to-look anywhere
+## else, and a right-hand button cluster. This is a single full-rect Control that
+## hit-routes touches itself, because Godot's anchored Controls cannot express
+## "stick follows wherever the thumb landed" and because real Buttons sized for a
+## mouse are unusable on a phone.
+class TouchPad extends Control:
+	var player: CityPlayer
+	var active := false
+
+	var base := Vector2.ZERO
+	var knob := Vector2.ZERO
+	var stick := Vector2.ZERO
+	var stick_owner := -1
+	var fingers := {}
+	var buttons := {}
+	var hit := Rect2()
+
+	const R := 104.0
+	const KNOB := 48.0
+	const BTN := 96.0
+	const LOOK_SENS := 0.0055
+	const DEAD := 0.16
+
+	func _ready() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		focus_mode = Control.FOCUS_NONE
+
+	func _layout() -> void:
+		base = Vector2(R + 62.0, size.y - R - 58.0)
+		var bx := size.x - BTN * 0.5 - 58.0
+		var by := size.y - BTN * 0.5 - 58.0
+		buttons = {
+			"UP": Rect2(Vector2(bx - BTN * 1.7, by - BTN * 0.1), Vector2(BTN, BTN)),
+			"DOWN": Rect2(Vector2(bx - BTN * 0.1, by - BTN * 0.1), Vector2(BTN, BTN)),
+			"BOOST": Rect2(Vector2(bx - BTN * 0.9, by - BTN * 1.95), Vector2(BTN, BTN)),
+			"MODE": Rect2(Vector2(bx - BTN * 1.7, by - BTN * 1.95), Vector2(BTN, BTN)),
+		}
+
+	func _reposition(p: Vector2) -> void:
+		base = Vector2(clampf(p.x, R + 20.0, size.x * 0.42), clampf(p.y, R + 20.0, size.y - R - 20.0))
+
+	func _zone(p: Vector2) -> String:
+		if base == Vector2.ZERO:
+			_layout()
+		if p.distance_to(base) <= R * 1.55:
+			return "stick"
+		for k in buttons:
+			if (buttons[k] as Rect2).grow(10.0).has_point(p):
+				return "btn:" + String(k)
+		return "look"
+
+	func _gui_input(e: InputEvent) -> void:
+		# mouse is folded into the same finger table so this is testable on desktop
+		var idx := -999
+		var kind := ""
+		var pos := Vector2.ZERO
+		if e is InputEventScreenTouch:
+			idx = e.index
+			kind = "down" if e.pressed else "up"
+			pos = e.position
+		elif e is InputEventScreenDrag:
+			idx = e.index
+			kind = "move"
+			pos = e.position
+		elif e is InputEventMouseButton:
+			idx = 900
+			kind = "down" if e.pressed else "up"
+			pos = e.position
+		elif e is InputEventMouseMotion and e.button_mask != 0:
+			idx = 900
+			kind = "move"
+			pos = e.position
+		else:
+			return
+		_handle(idx, kind, pos)
+		accept_event()
+
+	func _handle(idx: int, kind: String, pos: Vector2) -> void:
+		if kind == "down":
+			var z := _zone(pos)
+			fingers[idx] = z
+			if z == "stick":
+				stick_owner = idx
+				_reposition(pos)
+				_stick_to(pos)
+			elif z.begins_with("btn:"):
+				_press(z.substr(4))
+			else:
+				fingers[idx] = "look:" + str(pos.x) + "," + str(pos.y)
+		elif kind == "up":
+			if not fingers.has(idx):
+				return
+			var f := String(fingers[idx])
+			fingers.erase(idx)
+			if idx == stick_owner:
+				stick_owner = -1
+				stick = Vector2.ZERO
+				knob = Vector2.ZERO
+				if player != null:
+					player.touch_move = Vector2.ZERO
+			elif f.begins_with("btn:"):
+				_release(f.substr(4))
+		else:
+			var fv := String(fingers.get(idx, ""))
+			if idx == stick_owner:
+				_stick_to(pos)
+			elif fv.begins_with("look:"):
+				var prev := _parse(fv.substr(5))
+				fingers[idx] = "look:" + str(pos.x) + "," + str(pos.y)
+				if player != null:
+					player.look_delta((pos - prev) * LOOK_SENS)
+		queue_redraw()
+
+	func _parse(s: String) -> Vector2:
+		var parts := s.split(",")
+		if parts.size() < 2:
+			return Vector2.ZERO
+		return Vector2(float(parts[0]), float(parts[1]))
+
+	func _stick_to(p: Vector2) -> void:
+		var v := p - base
+		if v.length() > R:
+			v = v.normalized() * R
+		knob = v
+		stick = v / R
+		if player == null:
+			return
+		var m := stick
+		if m.length() < DEAD:
+			m = Vector2.ZERO
+		else:
+			m = ((m.length() - DEAD) / (1.0 - DEAD)) * m.normalized()
+		# screen up is -y and should mean forward
+		player.touch_move = Vector2(m.x, -m.y)
+
+	func _press(name: String) -> void:
+		if player == null:
+			return
+		match name:
+			"UP":
+				# on foot this is a jump; climbing does nothing at street level
+				if player.mode == CityPlayer.Mode.STREET:
+					player.jump()
+				else:
+					player.touch_climb = 1.0
+			"DOWN":
+				player.touch_climb = -1.0
+			"BOOST":
+				player.touch_boost = true
+			"MODE":
+				player.set_mode(
+					CityPlayer.Mode.STREET if player.mode == CityPlayer.Mode.DRONE else CityPlayer.Mode.DRONE
+				)
+			"JUMP":
+				player.jump()
+
+	func _release(name: String) -> void:
+		if player == null:
+			return
+		match name:
+			"UP", "DOWN":
+				player.touch_climb = 0.0
+			"BOOST":
+				player.touch_boost = false
+
+	func _process(_dt: float) -> void:
+		if stick_owner != -1 or fingers.size() > 0:
+			queue_redraw()
+
+	func _draw() -> void:
+		_layout()
+		var ink := Color(0.92, 0.95, 1.0, 0.9)
+		var soft := Color(0.10, 0.13, 0.18, 0.34)
+		draw_circle(base, R, soft)
+		draw_arc(base, R, 0.0, TAU, 56, Color(0.85, 0.9, 1.0, 0.42), 3.0)
+		draw_circle(base + knob, KNOB, Color(0.88, 0.93, 1.0, 0.62 if stick_owner == -1 else 0.85))
+		var f := ThemeDB.fallback_font
+		for k in buttons:
+			var r: Rect2 = buttons[k]
+			var held := fingers.values().has("btn:" + String(k))
+			draw_rect(r.grow(1.0), Color(0.05, 0.07, 0.10, 0.42))
+			draw_rect(r, Color(0.85, 0.9, 1.0, 0.30 if not held else 0.75), false, 2.0)
+			var lbl := String(k)
+			if lbl == "UP" and player != null and player.mode == CityPlayer.Mode.STREET:
+				lbl = "JUMP"
+			draw_string(
+				f,
+				r.position + Vector2(0, r.size.y * 0.5 + 7.0),
+				lbl,
+				HORIZONTAL_ALIGNMENT_CENTER,
+				r.size.x,
+				22,
+				ink if not held else Color(1.0, 0.86, 0.5)
+			)

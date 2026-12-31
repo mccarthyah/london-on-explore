@@ -43,7 +43,15 @@ http.server`, nginx — all fine.
 | `P` | place finder list |
 | `[` / `]` | time of day, half-hour steps |
 | `H` | hide the HUD |
+| `J` | toggle the on-screen touch controls |
 | `Esc` | release the pointer |
+
+**Touch / mobile.** On a phone or tablet the HUD switches to on-screen controls
+automatically (`DisplayServer.is_touchscreen_available()`): a thumb stick at the
+bottom left that re-centres wherever you land it, drag anywhere else on the
+canvas to look, and a right-hand cluster — `UP`/`JUMP`, `DOWN`, `BOOST`, `MODE`.
+The minimap moves to the top-right so it never sits under your thumb. Press `J`
+on a desktop to preview the touch layout.
 
 Street mode gets gravity, collision with buildings, and wading through the
 river. Drone mode is free-flight and is what you want for seeing the whole
@@ -118,6 +126,9 @@ without a display.
 * No GPU in this sandbox: the maps above are a software rasterisation of the
   geometry dump, not a render of the shaders. First browser launch is the real
   visual test — if you get a black screen, read the console.
+* The look is validated offline, not on a GPU: `tools/render_preview.py` mirrors
+  the game's albedo tables and lighting model so a material regression shows up
+  as a PNG, but it is an approximation of the shader, not a render of it.
 * Trees and buildings are generated from density, not from real footprints
   (see `DATA.md`).
 * ~82,000 collision boxes across the city; the phone WebGPU path will be the

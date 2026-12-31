@@ -21,6 +21,14 @@ var captured := false
 var enabled := true
 var touch_look := Vector2.ZERO
 
+# fed by the on-screen controls in the HUD (touch devices)
+var touch_move := Vector2.ZERO
+var touch_climb := 0.0
+var touch_boost := false
+var is_touch := false
+var look_from_raw_touch := true
+var _jump_req := false
+
 var _pitch_node: Node3D
 var _cam: Camera3D
 var _vy := 0.0
@@ -70,15 +78,30 @@ func ground_alt() -> float:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		is_touch = true
+		# when the HUD's on-screen controls are up they own touch input; raw
+		# drag-to-look is only the fallback (e.g. touch layer switched off)
+		if not look_from_raw_touch:
+			return
+		if event is InputEventScreenTouch and event.pressed:
+			_look(Vector2.ZERO)
+		elif event is InputEventScreenDrag:
+			_look(event.relative * sensitivity() * 1.6)
+	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			capture()
 	elif event is InputEventMouseMotion and captured:
 		_look(event.relative * sensitivity())
-	elif event is InputEventScreenTouch and event.pressed:
-		capture()
-	elif event is InputEventScreenDrag:
-		_look(event.relative * sensitivity() * 1.6)
+
+
+## Called by the HUD touch layer for every drag outside the stick and buttons.
+func look_delta(d: Vector2) -> void:
+	_look(d)
+
+
+func jump() -> void:
+	_jump_req = true
 
 
 func sensitivity() -> float:
@@ -104,7 +127,7 @@ func _look(d: Vector2) -> void:
 func _process(delta: float) -> void:
 	if not enabled or world == null:
 		return
-	if not captured and mode == Mode.DRONE:
+	if not captured and not is_touch and mode == Mode.DRONE:
 		# fallback steering: pointer position pushes the view, centre is a deadzone
 		var m: Vector2 = get_viewport().get_mouse_position()
 		var vp: Vector2 = get_viewport().get_visible_rect().size
@@ -137,6 +160,8 @@ func _wish() -> Vector3:
 	if Input.is_action_pressed("move_left"):
 		v -= r
 	v += Vector3(0.0, stick_up, 0.0)
+	v += f * touch_move.y + r * touch_move.x
+	v.y += touch_climb
 	if Input.is_action_pressed("ascend"):
 		v.y += 1.0
 	if Input.is_action_pressed("descend"):
@@ -148,7 +173,7 @@ func _step_drone(delta: float) -> void:
 	var w := _wish()
 	if w.length_squared() > 0.0:
 		w = w.normalized()
-	var s: float = speed * (4.5 if (boost or Input.is_action_pressed("boost")) else 1.0)
+	var s: float = speed * (4.5 if (boost or touch_boost or Input.is_action_pressed("boost")) else 1.0)
 	vel = vel.lerp(w * s, clampf(delta * 3.4, 0.0, 1.0))
 	var nxt := global_position + vel * delta
 	var floor_y := world.ground_height(nxt.x, nxt.z) + 2.2
@@ -168,7 +193,7 @@ func _step_street(delta: float) -> void:
 	w.y = 0.0
 	if w.length_squared() > 0.0:
 		w = w.normalized()
-	var s := 4.6 * (2.4 if (boost or Input.is_action_pressed("boost")) else 1.0)
+	var s := 4.6 * (2.4 if (boost or touch_boost or Input.is_action_pressed("boost")) else 1.0)
 	vel = vel.lerp(w * s, clampf(delta * 9.0, 0.0, 1.0))
 	var nxt := global_position + vel * delta
 	# block buildings
@@ -178,7 +203,8 @@ func _step_street(delta: float) -> void:
 		nxt.z = global_position.z
 	var g := world.ground_height(nxt.x, nxt.z) + 1.75
 	_vy -= 26.0 * delta
-	if Input.is_action_just_pressed("ascend") and _grounded:
+	if (_jump_req or Input.is_action_just_pressed("ascend")) and _grounded:
+		_jump_req = false
 		_vy = 7.4
 		_grounded = false
 	nxt.y += _vy * delta

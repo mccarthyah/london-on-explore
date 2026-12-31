@@ -147,6 +147,62 @@ def write_png(path, w, h, buf):
         fh.write(chunk(b'IEND', b''))
 
 
+# Albedo tables below mirror _ground_base() / _emit_strips() in scripts/city_world.gd,
+# and shade() mirrors the game's lighting: sun 1.45 with Lambert NdotL, sky ambient
+# 0.30, filmic tonemap, sRGB encode. Keeping them in sync is the point: this is the
+# only way to see a material regression without a GPU.
+SUN = 1.45
+AMBI = 0.30
+SUN_DIR = (-0.45, -0.62)      # x, z of the light's horizontal direction, pointing away
+LIGHT_TINT = (0.58, 0.68, 0.88)
+
+
+def shade(alb, dzdx, dzdz, y_off=0.0):
+    # normal from the terrain gradient
+    # relief here is gentle (gradients ~0.01), so exaggerate for a readable hillshade
+    nx = -dzdx * 18.0
+    nz = -dzdz * 18.0
+    ny = 1.0
+    ln = (nx * nx + ny * ny + nz * nz) ** 0.5
+    ndotl = max(0.0, (nx * SUN_DIR[0] + ny * 0.72 + nz * SUN_DIR[1]) / ln)
+    lit = SUN * ndotl + AMBI
+    out = []
+    for i in range(3):
+        v = alb[i] * lit * (1.0 if i != 1 else 1.0)
+        v = v * (LIGHT_TINT[i] * 0.5 + 0.75)
+        v = v / (1.0 + v)                      # filmic-ish shoulder
+        v = max(0.0, min(1.0, v)) ** (1.0 / 2.2)
+        out.append(int(max(0, min(255, round(v * 255)))))
+    return tuple(out)
+
+
+def ground_alb(dens, opent, nz=0.5, nz2=0.5, c=0.5):
+    if opent == 3:
+        return (0.165, 0.170, 0.160)
+    if opent == 2:
+        return (0.120, 0.220, 0.095)
+    if opent == 1:
+        return (0.120, 0.245, 0.090)
+    if dens < 0.05:
+        f = [(0.20, 0.19, 0.09), (0.13, 0.22, 0.09), (0.26, 0.24, 0.13),
+             (0.11, 0.19, 0.08), (0.19, 0.16, 0.10), (0.16, 0.24, 0.11)]
+        return f[int(c * 5.99) % 6]
+    if dens < 0.30:
+        return (0.150, 0.212, 0.127)
+    return (0.130, 0.165, 0.130)
+
+
+ROAD = {
+    "motorway": (0.090, 0.090, 0.110),
+    "arterial": (0.110, 0.110, 0.130),
+    "rail": (0.190, 0.160, 0.130),
+    "runway": (0.300, 0.310, 0.330),
+    "street": (0.130, 0.130, 0.150),
+}
+VERGE = (0.310, 0.290, 0.240)
+LINE = (0.660, 0.620, 0.400)
+
+
 def ramp(v, a, b):
     v = max(0.0, min(1.0, v))
     return tuple(int(a[i] + (b[i] - a[i]) * v) for i in range(3))
@@ -166,24 +222,16 @@ def render(data, out, box, w, h):
             dens, opent, elev = cell
             nxt = grid.get((i + 1, j))
             ny = grid.get((i, j + 1))
-            shade = 1.0
-            if nxt and ny:
-                shade = max(0.60, min(1.40, 1.0 + (-(nxt[2] - elev) * 0.85 - (ny[2] - elev) * 0.5) / 5.0))
-            if opent == 3:
-                col = (98, 100, 94)
-            elif opent == 2:
-                col = (48, 86, 46)
-            elif opent == 1:
-                col = (44, 94, 46)
-            elif dens < 0.05:
-                col = fields[((i * 73856093) ^ (j * 19349663)) % len(fields)]
-            elif dens < 0.30:
-                col = (64, 76, 58)
-            elif dens < 0.62:
-                col = (88, 88, 84)
-            else:
-                col = (108, 106, 100)
-            col = tuple(max(0, min(255, int(v * shade))) for v in col)
+            nxt2 = grid.get((i - 1, j))
+            ny2 = grid.get((i, j - 1))
+            gx = (nxt[2] - elev) / gsx if nxt else 0.0
+            gz = (ny[2] - elev) / gsy if ny else 0.0
+            if nxt2:
+                gx = 0.5 * gx + 0.5 * (elev - nxt2[2]) / gsx
+            if ny2:
+                gz = 0.5 * gz + 0.5 * (elev - ny2[2]) / gsy
+            hh = ((i * 73856093) ^ (j * 19349663)) & 0xffff
+            col = shade(ground_alb(dens, opent, 0.5, 0.5, hh / 65535.0), gx, gz)
             px0, py0 = c.px(gminx + i * gsx, gminy + j * gsy)
             cw = max(1, int(gsx * c.sx))
             ch = max(1, int(gsy * c.sy))
@@ -196,8 +244,14 @@ def render(data, out, box, w, h):
     widths = {'rail': 3.5, 'runway': 42.0, 'street': 9.0, 'arterial': 17.0, 'motorway': 26.0}
     cols = {'rail': (64, 56, 48), 'runway': (156, 158, 162), 'street': (82, 82, 88),
             'arterial': (102, 102, 108), 'motorway': (172, 150, 84)}
+    verge_w = {"motorway": 52.0, "arterial": 41.0, "rail": 26.0, "runway": 76.0, "street": 25.0}
     for cls, ax, ay, bx, by in sorted(roads, key=lambda r: order.get(r[0], 2)):
-        c.line(ax, ay, bx, by, cols.get(cls, (95, 95, 100)), widths.get(cls, 9.0))
+        c.line(ax, ay, bx, by, shade(VERGE, 0, 0), verge_w.get(cls, 25.0))
+    for cls, ax, ay, bx, by in sorted(roads, key=lambda r: order.get(r[0], 2)):
+        c.line(ax, ay, bx, by, shade(ROAD.get(cls, (0.13, 0.13, 0.15)), 0, 0), widths.get(cls, 9.0))
+    for cls, ax, ay, bx, by in roads:
+        if cls in ("motorway", "arterial"):
+            c.line(ax, ay, bx, by, shade(LINE, 0, 0), 2.2)
     chains = {}
     for name, wd, lake, x, y in water:
         chains.setdefault((name, lake, wd), []).append((x, y))
@@ -213,7 +267,7 @@ def render(data, out, box, w, h):
         if not (x0 - 60 <= x <= x1 + 60 and y0 - 60 <= z <= y1 + 60):
             continue
         t = min(1.0, max(0.0, bh / 95.0))
-        c.rect(x, z, bw, bd, ramp(t, (126, 124, 118), (244, 242, 234)))
+        c.rect(x, z, bw, bd, shade((0.30 + 0.34 * t, 0.30 + 0.34 * t, 0.29 + 0.36 * t), 0, 0))
     for cls, x, y, hh, name in pois:
         c.dot(*c.px(x, y), 3, (255, 212, 118))
     write_png(out, w, h, c.buf)

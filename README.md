@@ -6,7 +6,7 @@ Row, or walk the river trail. The whole city from the Greenbelt to Fanshawe
 Lake is generated procedurally from a hand-authored geographic skeleton, so the
 download is half a megabyte instead of a gigabyte.
 
-![downtown grid](docs/preview-river.png)
+![London from above: the Thames, the Forks, and the downtown grid](previews/downtown-river.png)
 
 ## Running it
 

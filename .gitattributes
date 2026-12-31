@@ -1,0 +1,12 @@
+# docs/ is the GitHub Pages payload produced by tools/publish_pages.sh:
+# it is generated, and its large binaries must never be diffed or merged.
+docs/** linguist-generated=true
+*.wasm binary
+*.pck binary
+*.png binary
+*.zip binary
+# GDScript and shaders use tabs; keep that from being mangled on checkout.
+*.gd text eol=lf
+*.tscn text eol=lf
+*.gdshader text eol=lf
+*.cfg text eol=lf

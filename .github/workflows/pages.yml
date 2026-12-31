@@ -1,8 +1,8 @@
 name: Deploy web build to Pages
 
-# Pages source is tracked on the default branch, so this must merge to main.
-# Until then the artifact exists on this branch but cannot deploy; run it with
-# "Run workflow" and it stops before the deploy step instead of erroring.
+# Deploys to the "github-pages" environment, so it works from this branch while
+# the game lives here. After this branch merges to main, keep this trigger or
+# drop the branch from the list so main publishes.
 
 
 # Publishes the committed Godot web export in docs/ to GitHub Pages.
@@ -47,12 +47,9 @@ jobs:
           grep -q 'index.pck' docs/index.html || { echo "index.html does not load index.pck"; exit 1; }
           echo "payload ok: $(du -sh docs | cut -f1)"
 
-      - name: Refuse to deploy from a non-default branch (Pages source lives on main)
-        if: github.ref_name != github.event.repository.default_branch
+      - name: Note the publishing branch
         run: |
-          echo "Pages deploys from ${{ github.event.repository.default_branch }}; this push was ${{ github.ref_name }}."
-          echo "Skipping deploy. Merge to ${{ github.event.repository.default_branch }} (or repoint Pages source) and re-run."
-          exit 1
+          echo "deploying docs/ from ${{ github.ref_name }} (default: ${{ github.event.repository.default_branch }})"
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

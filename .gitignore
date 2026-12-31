@@ -1,0 +1,17 @@
+# Godot
+.godot/
+*.import
+.import/
+export_credentials.cfg
+
+# large binaries / downloads fetched from Google Drive
+google_drive/
+tools/godot/
+
+# build output
+build/
+
+# python
+__pycache__/
+*.pyc
+.venv/

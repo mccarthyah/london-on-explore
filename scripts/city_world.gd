@@ -1,0 +1,791 @@
+@tool
+class_name CityWorld
+extends Node3D
+
+## Streams the city: a coarse world plate, one water mesh, and 500 m chunks of
+## merged, vertex-coloured geometry (ground + streets + buildings + trees) so a
+## whole district costs one draw call. Built without threads so the nothreads
+## web export works.
+
+const CHUNK := 500.0
+const RADIUS := 6
+const FINE := 50.0
+const FAR_LOD := 4
+const BATCH := 2
+
+var city: CityData
+var masks: CityMasks
+var mat_city: ShaderMaterial
+var mat_water: ShaderMaterial
+var chunks := {}
+var solid := {}
+var night := 0.0
+var focus := Vector3.ZERO
+var water_mi: MeshInstance3D
+var base_mi: MeshInstance3D
+var _road_buckets := {}
+var _poi_buckets := {}
+var _pending: Array = []
+var force_lod := -1
+var _want := 0
+
+signal chunk_built(have: int, want: int)
+
+
+func setup(c: CityData) -> void:
+	city = c
+	masks = CityMasks.new()
+	masks.build(city)
+	mat_city = ShaderMaterial.new()
+	mat_city.shader = load("res://shaders/building.gdshader")
+	mat_water = ShaderMaterial.new()
+	mat_water.shader = load("res://shaders/water.gdshader")
+	_bucket_roads()
+	_bucket_pois()
+	_build_base()
+	_build_water()
+
+
+# ---------------------------------------------------------------- heights
+
+func ground_height(x: float, z: float) -> float:
+	var h := 250.0
+	h += -x * 0.0011
+	if z < 0.0:
+		h += -z * 0.00045
+	h += Geo.fbm(x, z, 11) * 3.2
+	var rd := masks.river_at(x, z)
+	if rd < 900.0:
+		var t := 1.0 - rd / 900.0
+		t = t * t * (3.0 - 2.0 * t)
+		var bed := masks.water_level_at(x, z) - 2.9
+		h = lerpf(h, bed, t * 0.95)
+	return h
+
+
+func surface_y(x: float, z: float) -> float:
+	## Roadbed height: drapes on the ground but bridges/embanks the river.
+	var h := ground_height(x, z)
+	var rd := masks.river_at(x, z)
+	if rd < 150.0:
+		h = maxf(h, masks.water_level_at(x, z) + 2.8)
+	return h
+
+
+func water_level_at(x: float, z: float) -> float:
+	return masks.water_level_at(x, z)
+
+
+func river_at(x: float, z: float) -> float:
+	return masks.river_at(x, z)
+
+
+func density_at(x: float, z: float) -> float:
+	return masks.density_at(x, z)
+
+
+func set_night(v: float) -> void:
+	night = v
+	mat_city.set_shader_parameter("night", v)
+	mat_water.set_shader_parameter("night", v)
+
+
+func height_callable() -> Callable:
+	return Callable(self, "_elev_cb")
+
+
+func _elev_cb(p: Vector2) -> float:
+	return ground_height(p.x, p.y)
+
+
+func road_callable() -> Callable:
+	return Callable(self, "_road_cb")
+
+
+func _road_cb(p: Vector2) -> float:
+	return surface_y(p.x, p.y)
+
+
+# ---------------------------------------------------------------- buckets
+
+func _key(x: float, z: float) -> Vector2i:
+	return Vector2i(int(floorf(x / CHUNK)), int(floorf(z / CHUNK)))
+
+
+func _bucket_roads() -> void:
+	for r in city.roads:
+		var cls := String(r["cls"])
+		var hw := masks._road_half_width(cls)
+		var src: PackedVector2Array = r["pts"]
+		var pts := Geo.resample(src, 46.0)
+		for i in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var mid := (a + b) * 0.5
+			var k := _key(mid.x, mid.y)
+			var arr = _road_buckets.get(k)
+			if arr == null:
+				arr = []
+				_road_buckets[k] = arr
+			arr.append({"a": a, "b": b, "hw": hw, "cls": cls, "name": String(r["name"])})
+
+
+func _bucket_pois() -> void:
+	for p in city.pois:
+		var k := _key(float(p["x"]), float(p["z"]))
+		var arr = _poi_buckets.get(k)
+		if arr == null:
+			arr = []
+			_poi_buckets[k] = arr
+		arr.append(p)
+
+
+# ---------------------------------------------------------------- base plate
+
+func _build_base() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 1000.0
+	var x0 := Geo.project_xz(CityData.BOUND_WEST, 0.0).x - 6000.0
+	var x1 := Geo.project_xz(CityData.BOUND_EAST, 0.0).x + 6000.0
+	var z0 := Geo.project_xz(0.0, CityData.BOUND_NORTH).y - 6000.0
+	var z1 := Geo.project_xz(0.0, CityData.BOUND_SOUTH).y + 6000.0
+	var nx := int((x1 - x0) / step)
+	var nz := int((z1 - z0) / step)
+	var hgt := PackedFloat32Array()
+	hgt.resize((nx + 1) * (nz + 1))
+	var cols2: Array = []
+	for ix in range(nx + 1):
+		for iz in range(nz + 1):
+			var wx := x0 + float(ix) * step
+			var wz := z0 + float(iz) * step
+			hgt[iz * (nx + 1) + ix] = ground_height(wx, wz) - 1.8
+			cols2.append(_ground_color(wx, wz))
+	for ix in range(nx):
+		for iz in range(nz):
+			var q := iz * (nx + 1) + ix
+			var a := Vector3(x0 + float(ix) * step, hgt[q], z0 + float(iz) * step)
+			var b := Vector3(x0 + float(ix + 1) * step, hgt[q + 1], z0 + float(iz) * step)
+			var c := Vector3(x0 + float(ix + 1) * step, hgt[q + (nx + 1) + 1], z0 + float(iz + 1) * step)
+			var d := Vector3(x0 + float(ix) * step, hgt[q + (nx + 1)], z0 + float(iz + 1) * step)
+			var cc: Color = cols2[q]
+			Geo.emit_quad(st, a, b, c, d, cc)
+	var mesh := st.commit()
+	base_mi = MeshInstance3D.new()
+	base_mi.mesh = mesh
+	if mesh != null:
+		mesh.surface_set_material(0, mat_city)
+	base_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(base_mi)
+
+
+func _ground_color(x: float, z: float) -> Color:
+	# alpha 0 = "plain surface" for the city shader; without this the whole
+	# landscape would be shaded as a windowed facade
+	var c := _ground_base(x, z)
+	c.a = 0.0
+	return c
+
+
+func _ground_base(x: float, z: float) -> Color:
+	var kind := masks.open_kind(x, z)
+	var rd := masks.river_at(x, z)
+	var d := masks.density_at(x, z)
+	var nz := Geo.noise(x, z, 130.0, 41)
+	var nz2 := Geo.noise(x, z, 34.0, 7)
+	if kind == 3:
+		return Color(0.42, 0.42, 0.40).lerp(Color(0.34, 0.35, 0.34), nz * 0.5 + 0.5)
+	if kind == 2:
+		return Color(0.16, 0.28, 0.13).lerp(Color(0.21, 0.32, 0.15), nz * 0.5 + 0.5)
+	if kind == 1:
+		return Color(0.15, 0.26, 0.12).lerp(Color(0.24, 0.33, 0.16), nz * 0.5 + 0.5)
+	if rd < 34.0:
+		return Color(0.38, 0.34, 0.26).lerp(Color(0.30, 0.28, 0.22), nz2 * 0.5 + 0.5)
+	if rd < 260.0:
+		return Color(0.13, 0.24, 0.11).lerp(Color(0.22, 0.31, 0.14), nz * 0.5 + 0.5)
+	if d < 0.05:
+		var c := Geo.hash2(int(floorf(x / 420.0)), int(floorf(z / 420.0)), 91)
+		var fields := [
+			Color(0.32, 0.30, 0.17), Color(0.25, 0.31, 0.14), Color(0.36, 0.34, 0.20),
+			Color(0.20, 0.27, 0.13), Color(0.30, 0.26, 0.16),
+		]
+		var f: Color = fields[int(c * 4.99)]
+		return f.lerp(Color(0.24, 0.30, 0.14), nz * 0.25 + 0.25)
+	if d < 0.3:
+		var blk := Geo.hash2(int(floorf(x / 190.0)), int(floorf(z / 190.0)), 17)
+		return Color(0.20, 0.25, 0.16).lerp(Color(0.30, 0.30, 0.27), blk * 0.55 + nz * 0.15)
+	var b := Geo.hash2(int(floorf(x / 150.0)), int(floorf(z / 150.0)), 5)
+	return Color(0.30, 0.30, 0.29).lerp(Color(0.38, 0.37, 0.35), b * 0.6 + nz2 * 0.2)
+
+
+# ---------------------------------------------------------------- water
+
+func _build_water() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for w in city.water:
+		var pts: PackedVector2Array = w["pts"]
+		var hw: float = float(w["width"]) * 0.5
+		var cls := String(w["cls"])
+		if cls == "lake":
+			_emit_lake(st, pts, hw)
+			continue
+		var rp := Geo.resample(pts, 55.0)
+		Geo.emit_ribbon(st, rp, Callable(self, "_water_bank_cb"), hw + 11.0, 0.0, Color(0.52, 0.50, 0.40, 0.75))
+		Geo.emit_ribbon(st, rp, Callable(self, "_water_top_cb"), hw, 0.35, Color(1.0, 1.0, 1.0, 0.0))
+	var mesh := st.commit()
+	water_mi = MeshInstance3D.new()
+	water_mi.mesh = mesh
+	if mesh != null:
+		mesh.surface_set_material(0, mat_water)
+	water_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(water_mi)
+
+
+func _water_top_cb(p: Vector2) -> float:
+	return CityData.river_level(p.x)
+
+
+func _water_bank_cb(p: Vector2) -> float:
+	return CityData.river_level(p.x) - 1.1
+
+
+func _emit_lake(st: SurfaceTool, ring: PackedVector2Array, _hw: float) -> void:
+	if ring.size() < 3:
+		return
+	var c := Vector2.ZERO
+	for p in ring:
+		c += p
+	c /= float(ring.size())
+	for i in range(ring.size()):
+		var a: Vector2 = ring[i]
+		var b: Vector2 = ring[(i + 1) % ring.size()]
+		var col := Color(0.72, 0.80, 0.66, 0.35)
+		Geo.emit_tri(st, Vector3(c.x, CityData.river_level(c.x) + 0.2, c.y), Vector3(a.x, CityData.river_level(a.x) + 0.2, a.y), Vector3(b.x, CityData.river_level(b.x) + 0.2, b.y), col)
+
+
+# ---------------------------------------------------------------- streaming
+
+func set_focus(p: Vector3) -> void:
+	focus = p
+
+
+func _process(_delta: float) -> void:
+	var k := _key(focus.x, focus.z)
+	_pending.clear()
+	_want = 0
+	var r2 := float(RADIUS * RADIUS)
+	for ox in range(-RADIUS, RADIUS + 1):
+		for oz in range(-RADIUS, RADIUS + 1):
+			var dd := float(ox * ox + oz * oz)
+			if dd > r2:
+				continue
+			var key := Vector2i(k.x + ox, k.y + oz)
+			_want += 1
+			if not chunks.has(key):
+				_pending.append([dd, key])
+	_pending.sort_custom(func(a, b) -> bool: return float(a[0]) < float(b[0]))
+	var budget := BATCH
+	for e in _pending:
+		if budget <= 0:
+			break
+		_build_chunk(e[1])
+		budget -= 1
+	var drop := float((RADIUS + 2) * (RADIUS + 2))
+	for key in chunks.keys():
+		var dx := float(key.x - k.x)
+		var dz := float(key.y - k.y)
+		if dx * dx + dz * dz > drop:
+			var mi: MeshInstance3D = chunks[key]
+			chunks.erase(key)
+			solid.erase(key)
+			mi.queue_free()
+	chunk_built.emit(clampi(chunks.size(), 0, _want), _want)
+
+
+# ---------------------------------------------------------------- chunks
+
+func _lod(ox: float, oz: float) -> int:
+	if force_lod >= 0:
+		return force_lod
+	var k := _key(focus.x, focus.z)
+	var ck := _key(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
+	var d: int = maxi(absi(ck.x - k.x), absi(ck.y - k.y))
+	if d > FAR_LOD:
+		return 1
+	return 0
+
+
+func _build_chunk(k: Vector2i) -> void:
+	var ox := float(k.x) * CHUNK
+	var oz := float(k.y) * CHUNK
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var boxes := PackedFloat32Array()
+	var lod := _lod(ox, oz)
+	_emit_fine_ground(st, ox, oz, lod)
+	_emit_strips(st, k)
+	var d0 := masks.density_at(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
+	if d0 > 0.045:
+		_emit_blocks(st, ox, oz, d0, boxes, lod)
+	_emit_pois(st, k, boxes)
+	_emit_greenery(st, ox, oz, d0, lod)
+	_emit_lamps(st, ox, oz, lod)
+	var mesh := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	if mesh != null and mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, mat_city)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	chunks[k] = mi
+	solid[k] = boxes
+
+
+func _emit_fine_ground(st: SurfaceTool, ox: float, oz: float, lod: int) -> void:
+	var step := FINE if lod == 0 else FINE * 2.0
+	var n := int(CHUNK / step)
+	for ix in range(n):
+		for iz in range(n):
+			var x0 := ox + float(ix) * step
+			var z0 := oz + float(iz) * step
+			var pts: Array = []
+			for o in [[0.0, 0.0], [step, 0.0], [step, step], [0.0, step]]:
+				var px: float = x0 + float(o[0])
+				var pz: float = z0 + float(o[1])
+				pts.append(Vector3(px, ground_height(px, pz) + 0.02, pz))
+			var c := _ground_color(x0 + step * 0.5, z0 + step * 0.5)
+			Geo.emit_quad(st, pts[0], pts[1], pts[2], pts[3], c)
+
+
+func _emit_strips(st: SurfaceTool, k: Vector2i) -> void:
+	var arr = _road_buckets.get(k)
+	if arr == null:
+		return
+	for s: Dictionary in arr:
+		var cls := String(s["cls"])
+		var hw: float = float(s["hw"])
+		var a: Vector2 = s["a"]
+		var b: Vector2 = s["b"]
+		var col := Color(0.17, 0.17, 0.19, 0.0)
+		match cls:
+			"motorway":
+				col = Color(0.16, 0.17, 0.19, 0.0)
+			"arterial":
+				col = Color(0.20, 0.20, 0.22, 0.0)
+			"rail":
+				col = Color(0.24, 0.20, 0.17, 0.0)
+			"runway":
+				col = Color(0.42, 0.43, 0.45, 0.0)
+			_:
+				col = Color(0.22, 0.22, 0.24, 0.0)
+		var pair := PackedVector2Array([a, b])
+		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw, 0.09, col)
+		if cls == "motorway" or cls == "arterial":
+			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), 0.7, 0.13, Color(0.66, 0.62, 0.40, 0.0))
+		if cls == "rail":
+			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + 3.5, 0.04, Color(0.28, 0.26, 0.22, 0.0))
+		if lod_want_car(cls, a, b):
+			_emit_car(st, a, b)
+
+
+func road_callable_cb(p: Vector2) -> float:
+	return surface_y(p.x, p.y)
+
+
+func lod_want_car(cls: String, _a: Vector2, _b: Vector2) -> bool:
+	return (cls == "arterial" or cls == "motorway") and Geo.hash2(int(_a.x), int(_a.y), 3) > 0.72
+
+
+func _emit_car(st: SurfaceTool, a: Vector2, b: Vector2) -> void:
+	var t := 0.5
+	var p := a.lerp(b, t)
+	var y := surface_y(p.x, p.y) + 0.8
+	var dir := (b - a).normalized()
+	var nrm := Vector2(-dir.y, dir.x) * 1.1
+	var side := 1.0 if Geo.hash2(int(a.x), int(a.y), 8) > 0.5 else -1.0
+	var c := Vector3(p.x + nrm.x * side, y, p.y + nrm.y * side)
+	var cols := [
+		Color(0.55, 0.12, 0.12, 0.0), Color(0.75, 0.75, 0.78, 0.0), Color(0.15, 0.16, 0.20, 0.0),
+		Color(0.20, 0.30, 0.45, 0.0), Color(0.62, 0.60, 0.55, 0.0),
+	]
+	var col: Color = cols[int(Geo.hash2(int(a.x * 0.1), int(a.y * 0.1), 23) * 4.99)]
+	var ang := atan2(dir.x, dir.y)
+	Geo.emit_box(st, c.x, c.z, y - 0.7, y + 0.35, 2.0, 4.6, col, col, ang)
+
+
+func _emit_lamps(st: SurfaceTool, ox: float, oz: float, lod: int) -> void:
+	## Street lamps along the grid. Their heads carry the self-lit role code so
+	## the city glows at night without any real light sources (web-friendly).
+	if lod == 2:
+		return
+	var sp := _grid_spacing(masks.density_at(ox + CHUNK * 0.5, oz + CHUNK * 0.5))
+	if sp <= 0.0 or sp > 220.0:
+		return
+	var post := Color(0.16, 0.16, 0.17, 0.0)
+	var head := Color(1.0, 0.78, 0.42, 0.94)
+	var i0 := int(floorf(ox / sp))
+	var j0 := int(floorf(oz / sp))
+	var n := int(ceilf(CHUNK / sp)) + 1
+	for ii in range(n):
+		for jj in range(n):
+			if (ii + jj) % 2 == 1:
+				continue
+			var px := float(i0 + ii) * sp + 9.0
+			var pz := float(j0 + jj) * sp + sp * 0.5 - 9.0
+			if masks.river_at(px, pz) < 44.0:
+				continue
+			if masks.open_kind(px, pz) != 0 or masks.density_at(px, pz) < 0.16:
+				continue
+			var y := surface_y(px, pz)
+			var h := 8.2
+			Geo.emit_box(st, px, pz, y, y + h, 0.5, 0.5, post, post)
+			Geo.emit_box(st, px, pz, y + h, y + h + 0.9, 2.6, 1.1, post, post)
+			Geo.emit_box(st, px + 1.0, pz, y + h - 0.1, y + h + 0.55, 1.5, 0.9, head, head)
+
+
+func _grid_spacing(d: float) -> float:
+	if d > 0.78:
+		return 140.0
+	if d > 0.46:
+		return 168.0
+	if d > 0.155:
+		return 210.0
+	if d > 0.055:
+		return 300.0
+	return 0.0
+
+
+func _emit_blocks(st: SurfaceTool, ox: float, oz: float, d0: float, boxes: PackedFloat32Array, lod: int) -> void:
+	var sp := _grid_spacing(d0)
+	if sp <= 0.0:
+		return
+	_emit_local_streets(st, ox, oz, sp)
+	var i0 := int(floorf(ox / sp))
+	var j0 := int(floorf(oz / sp))
+	var n := int(ceilf(CHUNK / sp)) + 1
+	for ii in range(n):
+		for jj in range(n):
+			var bx := float(i0 + ii) * sp
+			var bz := float(j0 + jj) * sp
+			_emit_lot(st, bx, bz, sp, boxes, lod)
+
+
+func _emit_local_streets(st: SurfaceTool, ox: float, oz: float, sp: float) -> void:
+	var col := Color(0.24, 0.24, 0.26, 0.0) if sp < 230.0 else Color(0.40, 0.37, 0.30, 0.0)
+	var hw := 5.5 if sp < 230.0 else 4.5
+	var i0 := int(floorf(ox / sp))
+	var j0 := int(floorf(oz / sp))
+	var n := int(ceilf(CHUNK / sp)) + 1
+	for ii in range(n + 1):
+		var lz := float(j0 + ii) * sp
+		for s in range(10):
+			_street_seg(st, ox + float(s) * CHUNK / 10.0, lz, ox + float(s + 1) * CHUNK / 10.0, lz, hw, col)
+	for jj in range(n + 1):
+		var lx := float(i0 + jj) * sp
+		for s in range(10):
+			_street_seg(st, lx, oz + float(s) * CHUNK / 10.0, lx, oz + float(s + 1) * CHUNK / 10.0, hw, col)
+
+
+func _street_seg(st: SurfaceTool, ax: float, az: float, bx: float, bz: float, hw: float, col: Color) -> void:
+	# fade the grid out towards the Greenbelt instead of stopping on a chunk edge
+	if masks.density_at((ax + bx) * 0.5, (az + bz) * 0.5) < 0.07:
+		return
+	if masks.river_at((ax + bx) * 0.5, (az + bz) * 0.5) < 42.0:
+		return
+	Geo.emit_ribbon(st, PackedVector2Array([Vector2(ax, az), Vector2(bx, bz)]), Callable(self, "road_callable_cb"), hw, 0.07, col)
+
+
+func _emit_lot(st: SurfaceTool, bx: float, bz: float, sp: float, boxes: PackedFloat32Array, lod: int) -> void:
+	var cx := bx + sp * 0.5
+	var cz := bz + sp * 0.5
+	if not masks.in_bounds(cx, cz):
+		return
+	if masks.open_kind(cx, cz) != 0:
+		return
+	var rd := masks.river_at(cx, cz)
+	if rd < 46.0:
+		return
+	var d := masks.density_at(cx, cz)
+	if d < 0.05:
+		return
+	if rd < 190.0 and d < 0.85:
+		return
+	if masks.road_clearance(cx, cz) < 10.0:
+		return
+	var r1 := Geo.hash2(int(floorf(bx / sp)), int(floorf(bz / sp)), 3)
+	var r2 := Geo.hash2(int(floorf(bx / sp)), int(floorf(bz / sp)), 71)
+	var r3 := Geo.hash2(int(floorf(bx / sp)), int(floorf(bz / sp)), 199)
+	if d > 0.78:
+		_emit_towers(st, cx, cz, sp, r1, r2, r3, d, boxes)
+	elif d > 0.46:
+		_emit_midrise(st, bx, bz, sp, r1, r2, boxes, lod)
+	elif d > 0.155:
+		_emit_rows(st, bx, bz, sp, r1, boxes, lod)
+	else:
+		_emit_fringe(st, cx, cz, sp, r1, r2, r3, boxes)
+
+
+func _emit_towers(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r2: float, r3: float, d: float, boxes: PackedFloat32Array) -> void:
+	var count := 2 if r3 > 0.34 else 1
+	for i in range(count):
+		var jx := (Geo.hash2(int(cx) + i * 37, int(cz), 7) - 0.5) * (sp - 60.0)
+		var jz := (Geo.hash2(int(cz) + i * 53, int(cx), 11) - 0.5) * (sp - 60.0)
+		var px := cx + jx
+		var pz := cz + jz
+		if masks.river_at(px, pz) < 44.0 or masks.road_clearance(px, pz) < 8.0:
+			continue
+		var tw := lerpf(26.0, 48.0, r1)
+		var td := lerpf(26.0, 46.0, r2)
+		var th := lerpf(30.0, 104.0, pow(Geo.hash2(int(px), int(pz), 23), 1.5)) * clampf(d, 0.8, 1.15)
+		if r3 > 0.80:
+			th *= 1.35
+		var y := ground_height(px, pz)
+		var podium := lerpf(7.0, 16.0, r2)
+		var stone := Geo.hash2(int(px * 0.7), int(pz * 0.7), 31) > 0.62
+		var wall := Color(0.50, 0.56, 0.60, 0.66) if not stone else Color(0.58, 0.55, 0.48, 0.36)
+		Geo.emit_box(st, px, pz, y - 1.4, y + podium, tw * 1.75, td * 1.65, Color(0.42, 0.41, 0.39, 0.36), Color(0.33, 0.33, 0.34, 0.0))
+		Geo.emit_box(st, px, pz, y + podium - 0.4, y + podium + th, tw, td, wall, Color(0.30, 0.31, 0.33, 0.0))
+		if th > 42.0:
+			Geo.emit_box(st, px, pz, y + podium + th, y + podium + th + lerpf(2.0, 9.0, r1), tw * 0.3, td * 0.3, Color(0.36, 0.36, 0.38, 0.0), Color(0.3, 0.3, 0.32, 0.0))
+		_boxes_add(boxes, px, pz, tw * 1.75, td * 1.65, y + podium + th)
+
+
+func _emit_midrise(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, r2: float, boxes: PackedFloat32Array, lod: int) -> void:
+	var count := 2 + int(r1 * 2.2)
+	for c in range(count):
+		var w := lerpf(26.0, 54.0, Geo.hash2(int(bx + c * 13.0), int(bz), 5))
+		var d := lerpf(18.0, 42.0, Geo.hash2(int(bz + c * 17.0), int(bx), 9))
+		var h := lerpf(11.0, 30.0, Geo.hash2(int(bx), int(bz + c * 7.0), 33))
+		var offx := (Geo.hash2(int(bx + c * 29.0), int(bz), 61) - 0.5) * (sp - w - 22.0)
+		var offz := (Geo.hash2(int(bz + c * 31.0), int(bx), 67) - 0.5) * (sp - d - 22.0)
+		var px := bx + sp * 0.5 + offx
+		var pz := bz + sp * 0.5 + offz
+		if masks.river_at(px, pz) < 40.0 or masks.road_clearance(px, pz) < 6.0:
+			continue
+		var y := ground_height(px, pz)
+		var brick := Color(0.46, 0.31, 0.24, 0.36).lerp(Color(0.62, 0.58, 0.52, 0.36), Geo.hash2(int(px), int(pz), 5))
+		if lod == 1:
+			Geo.emit_box(st, px, pz, y - 1.0, y + h * 0.6, w * 1.5, d * 1.5, brick, Color(0.28, 0.28, 0.30, 0.0))
+		else:
+			Geo.emit_box(st, px, pz, y - 1.0, y + h, w, d, brick, Color(0.28, 0.28, 0.30, 0.0))
+			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, 0.0), Color(0.34, 0.34, 0.36, 0.0))
+		_boxes_add(boxes, px, pz, w, d, y + h)
+
+
+func _emit_rows(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, boxes: PackedFloat32Array, lod: int) -> void:
+	## Suburban fabric: houses lined up in rows facing the street on two sides
+	## of every block, which is how London's neighbourhoods actually read.
+	var centre := Vector2(bx + sp * 0.5, bz + sp * 0.5)
+	if masks.density_at(centre.x, centre.y) < 0.10:
+		return
+	var gap := 31.0 if lod == 0 else 66.0
+	var n := int(sp / gap)
+	if n < 1:
+		n = 1
+	for side in range(2):
+		for i in range(n):
+			var h1 := Geo.hash2(int(bx * 0.1) + i * 7 + side * 31, int(bz * 0.1) + side * 17, 131)
+			if h1 > 0.83:
+				continue
+			var along := (float(i) + 0.5) * gap + (h1 - 0.5) * 7.0
+			var back := 10.0 + Geo.hash2(int(bx) + i, int(bz) + side, 7) * 7.0
+			var px: float
+			var pz: float
+			var w: float
+			var d: float
+			if side == 0:
+				px = bx + along
+				pz = bz + back
+				w = lerpf(10.0, 17.0, h1)
+				d = lerpf(8.5, 14.0, Geo.hash2(int(px), int(pz), 29))
+			else:
+				px = bx + back
+				pz = bz + along
+				w = lerpf(8.5, 14.0, h1)
+				d = lerpf(10.0, 17.0, Geo.hash2(int(px), int(pz), 31))
+			if masks.river_at(px, pz) < 40.0 or masks.road_clearance(px, pz) < 5.0:
+				continue
+			if masks.open_kind(px, pz) != 0:
+				continue
+			var y := ground_height(px, pz)
+			var hues := [
+				Color(0.66, 0.60, 0.50, 0.36), Color(0.55, 0.42, 0.36, 0.36), Color(0.72, 0.70, 0.64, 0.36),
+				Color(0.42, 0.47, 0.50, 0.36), Color(0.60, 0.52, 0.44, 0.36), Color(0.50, 0.53, 0.48, 0.36),
+				Color(0.48, 0.50, 0.55, 0.36), Color(0.68, 0.55, 0.44, 0.36),
+			]
+			var wall: Color = hues[int(Geo.hash2(int(px), int(pz), 13) * 7.99)]
+			var roof := Color(0.29, 0.26, 0.24, 0.0)
+			var hgt := lerpf(5.4, 8.6, Geo.hash2(int(px * 0.5), int(pz * 0.5), 43))
+			if lod == 1:
+				Geo.emit_quad(st, Vector3(px - w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz + d * 0.7), Vector3(px - w * 0.7, y + hgt, pz + d * 0.7), roof)
+			else:
+				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, Color(0.34, 0.32, 0.31, 0.0))
+				Geo.emit_prism(st, px, pz, y + hgt, y + hgt + lerpf(1.8, 4.2, h1), w * 1.06, d * 1.06, roof, false)
+				if h1 > 0.62:
+					# attached garage / porch
+					Geo.emit_box(st, px + w * 0.42, pz + d * 0.36, y - 0.4, y + hgt * 0.62, w * 0.42, d * 0.5, wall.darkened(0.12), Color(0.32, 0.30, 0.29, 0.0))
+			_boxes_add(boxes, px, pz, w, d, y + hgt + 3.0)
+
+
+func _emit_fringe(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r2: float, r3: float, boxes: PackedFloat32Array) -> void:
+	if r1 < 0.42:
+		return
+	var px := cx + (r1 - 0.5) * sp * 0.3
+	var pz := cz + (r2 - 0.5) * sp * 0.3
+	if masks.road_clearance(px, pz) < 8.0 or masks.open_kind(px, pz) != 0:
+		return
+	var y := ground_height(px, pz)
+	if r3 > 0.80:
+		# strip mall / big box at the interchange
+		Geo.emit_box(st, px, pz, y - 0.8, y + lerpf(7.0, 12.0, r1), lerpf(40.0, 80.0, r2), lerpf(28.0, 46.0, r3), Color(0.62, 0.61, 0.58, 0.36), Color(0.42, 0.42, 0.44, 0.0))
+		_boxes_add(boxes, px, pz, 60.0, 36.0, y + 12.0)
+	else:
+		Geo.emit_box(st, px, pz, y - 0.5, y + lerpf(4.0, 7.5, r3), lerpf(10.0, 17.0, r1), lerpf(8.0, 13.0, r2), Color(0.60, 0.56, 0.48, 0.36), Color(0.33, 0.31, 0.29, 0.0))
+
+
+func _boxes_add(boxes: PackedFloat32Array, x: float, z: float, w: float, d: float, top: float) -> void:
+	boxes.append(x)
+	boxes.append(z)
+	boxes.append(w * 0.5)
+	boxes.append(d * 0.5)
+	boxes.append(top)
+
+
+func _emit_pois(st: SurfaceTool, k: Vector2i, boxes: PackedFloat32Array) -> void:
+	var arr = _poi_buckets.get(k)
+	if arr == null:
+		return
+	for p: Dictionary in arr:
+		var x := float(p["x"])
+		var z := float(p["z"])
+		var h := float(p["h"])
+		var w := float(p["w"])
+		var d := float(p["d"])
+		var cls := String(p["cls"])
+		var y := ground_height(x, z)
+		var wall := Color(0.58, 0.56, 0.52, 0.36)
+		var roof := Color(0.26, 0.27, 0.29, 0.0)
+		match cls:
+			"office", "tower":
+				wall = Color(0.52, 0.58, 0.62, 0.66)
+				Geo.emit_box(st, x, z, y - 1.5, y + h, w, d, wall, roof)
+				Geo.emit_box(st, x, z, y + h, y + h + 5.0, w * 0.35, d * 0.35, Color(0.4, 0.42, 0.45, 0.0), Color(0.25, 0.25, 0.27, 0.0))
+			"civic", "library", "museum", "cinema", "historic":
+				wall = Color(0.66, 0.62, 0.54, 0.36) if cls != "historic" else Color(0.42, 0.28, 0.24, 0.36)
+				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, Color(0.32, 0.30, 0.28, 0.0))
+				if cls == "historic":
+					Geo.emit_prism(st, x, z, y + h, y + h + 9.0, w * 1.03, d * 1.03, Color(0.30, 0.22, 0.19, 0.0))
+			"hospital", "college", "university":
+				wall = Color(0.62, 0.61, 0.58, 0.36)
+				Geo.emit_box(st, x, z, y - 1.5, y + h, w, d, wall, roof)
+				Geo.emit_box(st, x + w * 0.7, z, y - 1.5, y + h * 0.45, w * 0.8, d * 0.7, wall, roof)
+			"retail":
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.68, 0.67, 0.64, 0.36), Color(0.42, 0.42, 0.44, 0.0))
+			"industrial":
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.52, 0.52, 0.50, 0.36), Color(0.44, 0.44, 0.46, 0.0))
+				for i in range(3):
+					Geo.emit_cone(st, x - w * 0.3 + float(i) * w * 0.3, z + d * 0.6, y, h * 0.8, 5.0, Color(0.7, 0.7, 0.68, 0.0), 8)
+			"church":
+				Geo.emit_box(st, x, z, y - 1.0, y + h * 0.45, w, d * 1.5, Color(0.72, 0.70, 0.64, 0.36), Color(0.34, 0.30, 0.28, 0.0))
+				Geo.emit_prism(st, x, z, y + h * 0.45, y + h * 0.62, w * 1.05, d * 1.55, Color(0.36, 0.30, 0.27, 0.0))
+				Geo.emit_cone(st, x - d * 0.55, z - d * 0.4, y + h * 0.5, h * 0.6, w * 0.30, Color(0.74, 0.72, 0.66, 0.36), 6)
+			"watertower":
+				Geo.emit_cone(st, x, z, y + h * 0.55, h * 0.35, w * 0.75, Color(0.5, 0.5, 0.52, 0.36), 10)
+				Geo.emit_box(st, x, z, y, y + h * 0.6, 3.0, 3.0, Color(0.45, 0.45, 0.47, 0.0), Color(0.45, 0.45, 0.47, 0.0))
+			"silo":
+				for i in range(4):
+					Geo.emit_cone(st, x, z + float(i) * 12.0 - 18.0, y, h, 5.5, Color(0.72, 0.70, 0.64, 0.0), 8)
+			"sports":
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.56, 0.56, 0.58, 0.36), Color(0.4, 0.4, 0.42, 0.0))
+				Geo.emit_box(st, x, z, y + 0.2, y + 0.5, w * 0.7, d * 0.7, Color(0.16, 0.36, 0.18, 0.0), Color(0.16, 0.36, 0.18, 0.0))
+			"market":
+				Geo.emit_box(st, x, z, y - 0.8, y + h, w, d, Color(0.64, 0.62, 0.56, 0.36), Color(0.5, 0.49, 0.46, 0.0))
+				for i in range(4):
+					Geo.emit_box(st, x - w * 0.4 + float(i) * w * 0.27, z, y + h, y + h + 3.0, w * 0.22, d * 0.8, Color(0.72, 0.71, 0.66, 0.0), Color(0.62, 0.62, 0.6, 0.0))
+			"transit":
+				Geo.emit_box(st, x, z, y - 0.6, y + h, w, d, Color(0.58, 0.55, 0.50, 0.36), Color(0.36, 0.36, 0.38, 0.0))
+			"airport":
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.60, 0.62, 0.64, 0.66), Color(0.4, 0.41, 0.42, 0.0))
+				Geo.emit_box(st, x, z - d, y - 1.0, y + h * 2.2, 8.0, 8.0, Color(0.55, 0.57, 0.58, 0.36), Color(0.35, 0.35, 0.36, 0.0))
+			"recreation", "cemetery":
+				pass
+			_:
+				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, roof)
+		if h > 6.0:
+			_boxes_add(boxes, x, z, w, d, y + h)
+
+
+func _emit_greenery(st: SurfaceTool, ox: float, oz: float, d0: float, lod: int) -> void:
+	var step := 42.0 if lod == 0 else 84.0
+	var n := int(CHUNK / step)
+	for ii in range(n):
+		for jj in range(n):
+			var px := ox + (float(ii) + Geo.hash2(ii + int(ox), jj + int(oz), 2)) * step
+			var pz := oz + (float(jj) + Geo.hash2(ii + int(oz), jj + int(ox), 3)) * step
+			if not masks.in_bounds(px, pz):
+				continue
+			var kind := masks.open_kind(px, pz)
+			var rd := masks.river_at(px, pz)
+			var d := masks.density_at(px, pz)
+			var p := 0.0
+			if kind == 1 or kind == 2:
+				p = 0.55
+			elif kind == 3:
+				p = 0.0
+			elif rd < 300.0:
+				p = 0.45
+			elif d > 0.6:
+				p = 0.06
+			elif d > 0.13:
+				p = 0.30
+			else:
+				p = 0.05 + maxf(0.0, Geo.fbm(px, pz, 5)) * 0.22
+			if masks.road_clearance(px, pz) < 7.0:
+				p *= 0.25
+			if Geo.hash2(int(px * 0.5), int(pz * 0.5), 11) > p:
+				continue
+			_emit_tree(st, px, pz, kind, lod)
+
+
+func _emit_tree(st: SurfaceTool, x: float, z: float, kind: int, _lod: int) -> void:
+	var r := Geo.hash2(int(x), int(z), 29)
+	var r2 := Geo.hash2(int(x * 0.37), int(z * 0.37), 53)
+	var y := ground_height(x, z)
+	var h := lerpf(7.0, 17.0, r)
+	var rad := lerpf(2.2, 4.6, r2)
+	var trunk := Color(0.24, 0.18, 0.13, 0.0)
+	Geo.emit_box(st, x, z, y - 0.2, y + h * 0.42, 0.7, 0.7, trunk, trunk)
+	var greens := [
+		Color(0.11, 0.24, 0.10, 0.0), Color(0.16, 0.30, 0.12, 0.0), Color(0.09, 0.21, 0.12, 0.0),
+		Color(0.20, 0.31, 0.13, 0.0), Color(0.13, 0.26, 0.16, 0.0),
+	]
+	var g: Color = greens[int(r2 * 4.99)]
+	if kind == 2:
+		g = g.lerp(Color(0.18, 0.29, 0.12, 0.0), 0.4)
+	if r > 0.72:
+		Geo.emit_cone(st, x, z, y + h * 0.25, h * 0.95, rad * 0.62, Color(0.08, 0.20, 0.11, 0.0), 6)
+	else:
+		Geo.emit_prism(st, x, z, y + h * 0.36, y + h, rad * 2.1, rad * 1.9, g)
+		Geo.emit_prism(st, x, z, y + h * 0.62, y + h * 1.16, rad * 1.4, rad * 1.3, g.lightened(0.06))
+
+
+func solid_at(x: float, z: float, y: float, pad: float) -> bool:
+	var k := _key(x, z)
+	for ox in range(-1, 2):
+		for oz in range(-1, 2):
+			var arr = solid.get(Vector2i(k.x + ox, k.y + oz))
+			if arr == null:
+				continue
+			var i := 0
+			while i + 4 < arr.size():
+				if absf(x - arr[i]) < arr[i + 2] + pad and absf(z - arr[i + 3]) < arr[i + 3] + pad and y < arr[i + 4] and y > arr[i + 4] - 240.0:
+					return true
+				i += 5
+	return false
+
+
+func coverage() -> float:
+	if _want <= 0:
+		return 0.0
+	return minf(1.0, float(chunks.size()) / float(_want))

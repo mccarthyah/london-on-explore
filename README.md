@@ -1,1 +1,108 @@
-# london-on-explore
+# London on Explore
+
+An explorable 3D model of **London, Ontario** — the Forest City — built in
+Godot 4.8 and exported to the web. Fly over the Forks at dusk, land on Richmond
+Row, or walk the river trail. The whole city from the Greenbelt to Fanshawe
+Lake is generated procedurally from a hand-authored geographic skeleton, so the
+download is half a megabyte instead of a gigabyte.
+
+![downtown grid](docs/preview-river.png)
+
+## Running it
+
+**Web build** (no engine needed):
+
+```bash
+bash tools/export_web.sh        # writes build/web/
+bash tools/serve_web.sh 8060    # serve over http:// — file:// will not work
+```
+
+The export preset has `variant/thread_support=false`, so any static host works:
+no COOP/COEP headers, no service-worker requirements. GitHub Pages, `python3 -m
+http.server`, nginx — all fine.
+
+**Editor:** open `project.godot` in Godot 4.8 and press F5. Main scene is
+`scenes/main.tscn`.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W` `A` `S` `D` | move |
+| mouse | look (click to capture pointer) |
+| `Shift` | boost |
+| `E` / `Q` | ascend / descend (drone) · jump (street) |
+| `M` | toggle **drone** ⇄ **street** mode |
+| `T` | automatic river tour |
+| `G` | teleport to downtown |
+| `P` | place finder list |
+| `[` / `]` | time of day, half-hour steps |
+| `H` | hide the HUD |
+| `Esc` | release the pointer |
+
+Street mode gets gravity, collision with buildings, and wading through the
+river. Drone mode is free-flight and is what you want for seeing the whole
+shape of the place at once. Press `[` twice and the window lights and street
+lamps come on.
+
+## How it works
+
+Everything is procedural and built in code — there are no mesh assets in the
+repo.
+
+```
+scripts/geo.gd         projection (lon/lat -> metres), value noise, SurfaceTool emitters
+scripts/city_data.gd   the authored skeleton: rivers, roads, parks, POIs, density hubs
+scripts/city_masks.gd  rasterises that skeleton into queryable grids
+scripts/city_world.gd  chunked streaming generator (500 m merged chunks, vertex-coloured)
+scripts/player.gd      drone / street avatar, collision, camera
+scripts/hud.gd         readout, live minimap, compass ribbon, place finder (all in code)
+shaders/building.gdshader  one material for terrain, roads, foliage and buildings
+shaders/water.gdshader     animated rivers and lakes
+```
+
+Two ideas carry the whole project:
+
+1. **Masks, not polygons.** `CityMasks` bakes the authored geometry into a 50 m
+   water/open-space grid, a 200 m density grid, and a 250 m road-corridor index.
+   Every generator then just asks `density_at()`, `river_at()`,
+   `road_clearance()` and `open_kind()` — so buildings never poke through a
+   park, a runway, or the river.
+2. **Vertex-colour alpha is a shader role code.** A 500 m chunk is one merged
+   mesh with one material and one draw call. Alpha 0 is bare ground, 0.36 is a
+   facade that gets a procedural window grid, 0.66 is curtain glass, and 0.94 is
+   a self-lit lamp. Night lighting costs zero lights and zero shadow maps.
+
+Streaming is `CityWorld.RADIUS = 6` chunks around the focus point, 2 chunks per
+frame, with three LOD tiers by distance; the far field is a single base plate so
+there is always something under the horizon.
+
+## Checks
+
+```bash
+GODOT=tools/godot/Godot_v4.8-stable_linux.x86_64
+$GODOT --headless --path . --quit-after 150          # boots clean, no errors
+$GODOT --headless --path . --script res://tools/dump_preview.gd   # -> build/preview.tsv
+python3 tools/render_preview.py                      # -> build/preview-*.png
+```
+
+`tools/dump_preview.gd` forces all 1,900 chunks to build and writes every
+triangle as TSV; `tools/render_preview.py` rasterises that into the top-down
+maps (pure stdlib — no PIL, no numpy, no GPU). It is how the city was verified
+without a display.
+
+## Known limits
+
+* No GPU in this sandbox: the maps above are a software rasterisation of the
+  geometry dump, not a render of the shaders. First browser launch is the real
+  visual test — if you get a black screen, read the console.
+* Trees and buildings are generated from density, not from real footprints
+  (see `DATA.md`).
+* ~82,000 collision boxes across the city; the phone WebGPU path will be the
+  pinch point, not the desktop one.
+
+## Credits
+
+Geographic anchors from OpenStreetMap contributors (ODbL 1.0) — Thames River way
+`493538528` and 17 named downtown crossings. See [DATA.md](DATA.md).
+Godot Engine 4.8, MIT licensed.

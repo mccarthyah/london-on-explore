@@ -1,0 +1,62 @@
+name: Deploy web build to Pages
+
+# Pages source is tracked on the default branch, so this must merge to main.
+# Until then the artifact exists on this branch but cannot deploy; run it with
+# "Run workflow" and it stops before the deploy step instead of erroring.
+
+
+# Publishes the committed Godot web export in docs/ to GitHub Pages.
+#
+# This workflow publishes, it does not compile. The repo's Pages settings are
+# build_type=workflow, and the engine binary is not in the repository (it is
+# gitignored), so re-exporting here would mean downloading ~1.4 GB of export
+# templates on every push. Instead docs/ is the artifact: run
+# tools/publish_pages.sh after changing anything, then push.
+
+on:
+  push:
+    branches: [arena/ea6911e3-london-on-explore]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push supersedes an in-flight deploy.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify the payload is complete
+        run: |
+          set -euo pipefail
+          for f in index.html index.js index.wasm index.pck; do
+            test -s "docs/$f" || { echo "missing docs/$f - run tools/publish_pages.sh"; exit 1; }
+          done
+          grep -q 'index.pck' docs/index.html || { echo "index.html does not load index.pck"; exit 1; }
+          echo "payload ok: $(du -sh docs | cut -f1)"
+
+      - name: Refuse to deploy from a non-default branch (Pages source lives on main)
+        if: github.ref_name != github.event.repository.default_branch
+        run: |
+          echo "Pages deploys from ${{ github.event.repository.default_branch }}; this push was ${{ github.ref_name }}."
+          echo "Skipping deploy. Merge to ${{ github.event.repository.default_branch }} (or repoint Pages source) and re-run."
+          exit 1
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,5 +1,7 @@
 # London on Explore
 
+**Play it:** <https://mccarthyah.github.io/london-on-explore/>
+
 An explorable 3D model of **London, Ontario** — the Forest City — built in
 Godot 4.8 and exported to the web. Fly over the Forks at dusk, land on Richmond
 Row, or walk the river trail. The whole city from the Greenbelt to Fanshawe
@@ -10,10 +12,13 @@ download is half a megabyte instead of a gigabyte.
 
 ## Running it
 
-**Web build** (no engine needed):
+**Play it in a browser** — <https://mccarthyah.github.io/london-on-explore/>.
+First load pulls a 32 MB wasm engine plus a 469 KB pack, so give it a few seconds.
+
+**Run it locally** (no engine needed):
 
 ```bash
-bash tools/export_web.sh        # writes build/web/
+bash tools/publish_pages.sh     # export -> build/web -> docs/
 bash tools/serve_web.sh 8060    # serve over http:// — file:// will not work
 ```
 
@@ -44,6 +49,23 @@ Street mode gets gravity, collision with buildings, and wading through the
 river. Drone mode is free-flight and is what you want for seeing the whole
 shape of the place at once. Press `[` twice and the window lights and street
 lamps come on.
+
+## Publishing to GitHub Pages
+
+Pages is set to *Deploy from a GitHub Actions*, and `.github/workflows/pages.yml`
+publishes `docs/` to the `github-pages` environment. `docs/` is a committed build
+artifact (32 MB, of which the wasm engine is essentially all of it) — CI does not
+re-export, because that would mean downloading ~1.4 GB of export templates on
+every push and the engine binary is deliberately not in the repo.
+
+So after changing any script or shader:
+
+```bash
+bash tools/publish_pages.sh && git add docs && git commit && git push
+```
+
+The push deploys. Watch it with `gh run watch`. `docs/` is generated — never
+hand-edit it; `tools/publish_pages.sh` wipes and rewrites it.
 
 ## How it works
 

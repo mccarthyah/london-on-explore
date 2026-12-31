@@ -114,7 +114,14 @@ GODOT=tools/godot/Godot_v4.8-stable_linux.x86_64
 $GODOT --headless --path . --quit-after 150          # boots clean, no errors
 $GODOT --headless --path . --script res://tools/dump_preview.gd   # -> build/preview.tsv
 python3 tools/render_preview.py                      # -> build/preview-*.png
+tools/godot/Godot_v4.8-stable_linux.x86_64 --headless --path . \
+  --script res://tools/touch_test.gd                 # 9 assertions on the touch layer
 ```
+
+`tools/touch_test.gd` feeds synthetic `InputEventScreenTouch` / `ScreenDrag`
+events into the on-screen controls and asserts that a real `CityPlayer` gets the
+right stick vector, deadzone, climb, boost and yaw — including two fingers doing
+stick and look at the same time.
 
 `tools/dump_preview.gd` forces all 1,900 chunks to build and writes every
 triangle as TSV; `tools/render_preview.py` rasterises that into the top-down

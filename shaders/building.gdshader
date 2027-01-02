@@ -50,6 +50,13 @@ void fragment() {
 		alb = albedo_v;
 		emis = albedo_v * 3.2;
 		rough = 1.0;
+	} else if (role > 0.015 && role < 0.05) {
+		// baked drop shadow: an intentionally flat dark polygon. The Compatibility
+		// renderer's real shadow map is not something to bet the whole look on,
+		// and contact is what stops massing reading as cut-out paper.
+		alb = albedo_v * 0.60;
+		rough = 1.0;
+		spec = 0.0;
 	} else if (role < 0.20) {
 		// The whole landscape is flat vertex colour with no texture maps, which is
 		// why it reads as untextured plastic. Derive detail from world position at
@@ -62,15 +69,21 @@ void fragment() {
 		if (role > 0.05) {
 			// paved: asphalt, concrete shoulders, runways, rail ballast
 			float tar = hash12(floor(facade_uv * 0.22));
-			alb *= mix(0.80, 1.16, 0.45 * grain + 0.55 * tar);
-			rough = mix(0.92, 0.62, tar * tar);
-			emis = vec3(0.0);
+			float crack = hash12(floor(facade_uv * 2.6));
+			alb *= mix(0.74, 1.26, 0.40 * grain + 0.60 * tar);
+			alb = mix(alb, alb * 0.7, 0.18 * crack * crack);
+			rough = mix(0.94, 0.58, tar * tar);
+			spec = mix(0.08, 0.30, tar * tar);
 		} else {
-			// natural ground: lawns, fields, parks, river mud
-			alb *= mix(0.82, 1.20, m);
-			alb = mix(alb, vec3(0.26, 0.24, 0.15), 0.16 * patch * patch);
-			alb = mix(alb, vec3(0.10, 0.19, 0.09), 0.12 * grain);
-			rough = 0.95 - 0.05 * coarse;
+			// natural ground: lawns, fields, parks, river mud. Amplitude is high on
+			// purpose - at +-15% the variance is invisible after tonemapping and the
+			// whole city reads as one flat sheet.
+			float furrow = hash12(floor(facade_uv * vec2(0.05, 1.35)));
+			alb *= mix(0.66, 1.38, m);
+			alb *= mix(0.94, 1.08, furrow);
+			alb = mix(alb, vec3(0.28, 0.26, 0.15), 0.22 * patch * patch);
+			alb = mix(alb, vec3(0.09, 0.20, 0.08), 0.16 * grain);
+			rough = 0.96 - 0.08 * coarse;
 		}
 		// roofs and walls sit in the same role band; keep their top faces brighter
 		alb *= mix(0.90, 1.06, upness);

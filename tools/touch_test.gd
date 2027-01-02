@@ -141,5 +141,48 @@ func _initialize() -> void:
 	else:
 		print("ok stick region does not rotate the view")
 
+	# 7. geometry: every control must land INSIDE the viewport. This is the
+	# regression that produced "no movement controls" on the phone: the anchored
+	# Control reported size (0, 0), so base was negative and the pad drew off-screen.
+	var vpr: Vector2 = (root as Viewport).get_visible_rect().size
+	for cfg in [[Vector2(1440, 810), "landscape"], [Vector2(720, 1560), "portrait"], [Vector2(390, 844), "phone-portrait"], [Vector2.ZERO, "unsized"]]:
+		pad.size = cfg[0] as Vector2
+		pad._layout()
+		var ref: Vector2 = pad._vp()
+		var b: Vector2 = pad.base
+		var ok: bool = b.x > float(pad.R) * 0.5 and b.y > float(pad.R) * 0.5 and b.x < ref.x and b.y < ref.y
+		for k in pad.buttons:
+			var rr: Rect2 = pad.buttons[k]
+			if rr.position.x < 0.0 or rr.position.y < 0.0:
+				ok = false
+			if rr.end.x > ref.x + 1.0 or rr.end.y > ref.y + 1.0:
+				ok = false
+		if not ok:
+			print("FAIL layout %s: base=%s ref=%s buttons=%s" % [cfg[1], b, ref, pad.buttons])
+			fails += 1
+		else:
+			print("ok layout %s: stick at %s, all buttons on screen" % [cfg[1], b])
+	# stick and button cluster must not overlap each other in either aspect
+	pad.size = Vector2(720, 1560)
+	pad._layout()
+	var sb: Rect2 = pad.buttons["MODE"]
+	if sb.position.distance_to(pad.base) < float(pad.R) * 1.15:
+		print("FAIL portrait: stick overlaps MODE button")
+		fails += 1
+	else:
+		print("ok portrait: stick and buttons do not overlap")
+	# deadzone must not swallow a full-deflection drag
+	pad.size = Vector2(1440, 810)
+	pad._layout()
+	var deep: Vector2 = pad.base + Vector2(0.0, -float(pad.R) * 2.0)
+	pad._gui_input(_down(7, pad.base))
+	pad._gui_input(_drag(7, pad.base, deep))
+	if pl.touch_move.y < 0.95:
+		print("FAIL full deflection gives forward=%.2f" % pl.touch_move.y)
+		fails += 1
+	else:
+		print("ok full stick deflection = forward %.2f" % pl.touch_move.y)
+	pad._gui_input(_up(7, deep))
+
 	print("TOUCH TEST %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)

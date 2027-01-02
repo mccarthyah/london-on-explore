@@ -8,6 +8,10 @@ extends Node3D
 ## web export works.
 
 const PAVED := 0.08
+const DECAL := 0.02
+# unit-ish direction shadows fall, for the baked drop quads: the default clock
+# puts the sun in the west, so contact shadows stretch east and slightly south
+const SUN_OFF := Vector2(0.72, 0.34)
 const CHUNK := 500.0
 const RADIUS := 6
 const FINE := 50.0
@@ -431,6 +435,26 @@ func _emit_car(st: SurfaceTool, a: Vector2, b: Vector2) -> void:
 	Geo.emit_box(st, c.x, c.z, y - 0.7, y + 0.35, 2.0, 4.6, col, col, ang)
 
 
+func _shadow_quad(st: SurfaceTool, x: float, z: float, w: float, d: float, h: float) -> void:
+	## Baked drop shadow. Deliberately not a shadow map: the GL Compatibility
+	## renderer is what ships to phones, and a flat dark polygon is free, exact,
+	## and works everywhere. Length and offset scale with height so a tower throws
+	## a long blade and a bungalow only a skirt.
+	if h < 2.0:
+		return
+	var stretch := minf(h * 0.5, 54.0)
+	var off := SUN_OFF * stretch
+	var y := ground_height(x, z) + 0.12
+	var col := Color(0.05, 0.055, 0.062, DECAL)
+	var hw := w * 0.60
+	var hd := d * 0.60
+	Geo.emit_quad(st,
+		Vector3(x - hw, y, z - hd),
+		Vector3(x + hw, y, z - hd),
+		Vector3(x + hw + off.x, y, z + hd + off.y),
+		Vector3(x - hw + off.x, y, z + hd + off.y), col)
+
+
 func _emit_lamps(st: SurfaceTool, ox: float, oz: float, lod: int) -> void:
 	## Street lamps along the grid. Their heads carry the self-lit role code so
 	## the city glows at night without any real light sources (web-friendly).
@@ -568,6 +592,7 @@ func _emit_towers(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r
 		var wall := Color(0.50, 0.56, 0.60, 0.66) if not stone else Color(0.58, 0.55, 0.48, 0.36)
 		Geo.emit_box(st, px, pz, y - 1.4, y + podium, tw * 1.75, td * 1.65, Color(0.42, 0.41, 0.39, 0.36), Color(0.33, 0.33, 0.34, 0.0))
 		Geo.emit_box(st, px, pz, y + podium - 0.4, y + podium + th, tw, td, wall, Color(0.30, 0.31, 0.33, 0.0))
+		_shadow_quad(st, px, pz, tw * 1.75, td * 1.65, podium + th)
 		if th > 42.0:
 			Geo.emit_box(st, px, pz, y + podium + th, y + podium + th + lerpf(2.0, 9.0, r1), tw * 0.3, td * 0.3, Color(0.36, 0.36, 0.38, 0.0), Color(0.3, 0.3, 0.32, 0.0))
 		_boxes_add(boxes, px, pz, tw * 1.75, td * 1.65, y + podium + th)
@@ -591,6 +616,7 @@ func _emit_midrise(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, 
 			Geo.emit_box(st, px, pz, y - 1.0, y + h * 0.6, w * 1.5, d * 1.5, brick, Color(0.28, 0.28, 0.30, 0.0))
 		else:
 			Geo.emit_box(st, px, pz, y - 1.0, y + h, w, d, brick, Color(0.28, 0.28, 0.30, 0.0))
+			_shadow_quad(st, px, pz, w, d, h)
 			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, 0.0), Color(0.34, 0.34, 0.36, 0.0))
 		_boxes_add(boxes, px, pz, w, d, y + h)
 
@@ -644,6 +670,7 @@ func _emit_rows(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, box
 			else:
 				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, Color(0.34, 0.32, 0.31, 0.0))
 				Geo.emit_prism(st, px, pz, y + hgt, y + hgt + lerpf(1.8, 4.2, h1), w * 1.06, d * 1.06, roof, false)
+				_shadow_quad(st, px, pz, w, d, hgt + 2.0)
 				if h1 > 0.62:
 					# attached garage / porch
 					Geo.emit_box(st, px + w * 0.42, pz + d * 0.36, y - 0.4, y + hgt * 0.62, w * 0.42, d * 0.5, wall.darkened(0.12), Color(0.32, 0.30, 0.29, 0.0))
@@ -664,6 +691,7 @@ func _emit_fringe(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r
 		_boxes_add(boxes, px, pz, 60.0, 36.0, y + 12.0)
 	else:
 		Geo.emit_box(st, px, pz, y - 0.5, y + lerpf(4.0, 7.5, r3), lerpf(10.0, 17.0, r1), lerpf(8.0, 13.0, r2), Color(0.60, 0.56, 0.48, 0.36), Color(0.33, 0.31, 0.29, 0.0))
+		_shadow_quad(st, px, pz, 16.0, 12.0, 7.0)
 
 
 func _boxes_add(boxes: PackedFloat32Array, x: float, z: float, w: float, d: float, top: float) -> void:
@@ -778,6 +806,7 @@ func _emit_tree(st: SurfaceTool, x: float, z: float, kind: int, _lod: int) -> vo
 	var rad := lerpf(2.2, 4.6, r2)
 	var trunk := Color(0.24, 0.18, 0.13, 0.0)
 	Geo.emit_box(st, x, z, y - 0.2, y + h * 0.42, 0.7, 0.7, trunk, trunk)
+	_shadow_quad(st, x, z, rad * 1.5, rad * 1.4, h * 0.55)
 	var greens := [
 		Color(0.11, 0.24, 0.10, 0.0), Color(0.16, 0.30, 0.12, 0.0), Color(0.09, 0.21, 0.12, 0.0),
 		Color(0.20, 0.31, 0.13, 0.0), Color(0.13, 0.26, 0.16, 0.0),

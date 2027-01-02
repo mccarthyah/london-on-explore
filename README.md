@@ -53,8 +53,15 @@ alone, because iPadOS Safari reports itself as a Macintosh and answers "no
 touchscreen" — which is precisely the device this gets tested on: a thumb stick at the
 bottom left that re-centres wherever you land it, drag anywhere else on the
 canvas to look, and a right-hand cluster — `UP`/`JUMP`, `DOWN`, `BOOST`, `MODE`.
-The minimap moves to the top-right so it never sits under your thumb. Press `J`
-on a desktop to preview the touch layout.
+The minimap moves to the top-right and the clock/reload panel moves to the **left
+edge** (bottom-centre is iOS's home-indicator swipe zone). Layout is portrait-aware:
+sizes scale off the narrow axis, buttons stack in a column when the phone is upright,
+and explicit gaps stop a tap on BOOST firing UP. Press `J` on a desktop to preview it.
+
+The pad lays out from `get_window()` / `DisplayServer` when its anchored `size`
+reports zero, because an anchored Control under a CanvasLayer can be (0, 0) for the
+first frames - which draws the whole pad off-screen and silently turns every touch
+into a camera drag.
 
 Street mode gets gravity, collision with buildings, and wading through the
 river. Drone mode is free-flight and is what you want for seeing the whole
@@ -185,6 +192,17 @@ stick and look at the same time.
 triangle as TSV; `tools/render_preview.py` rasterises that into the top-down
 maps (pure stdlib — no PIL, no numpy, no GPU). It is how the city was verified
 without a display.
+
+## Why shadows are baked
+
+The drop shadows under buildings, trees and lamps are dark polygons emitted into
+the mesh (shader role `0.02`), not shadow-map output. The web build runs on the GL
+Compatibility renderer, where betting the entire sense of depth on a shadow map is
+the wrong trade; a baked quad is free, needs no second geometry pass on a phone, and
+cannot fail. They are stretched along `SUN_OFF` to match the default 17.2 clock, so
+the sun is low and warm and faces separate instead of everything reading as cut-out
+paper. `tools/role_check.gd` counts triangles per role band in one chunk to prove the
+decals, paved and lamp bands are actually emitted.
 
 ## Known limits
 

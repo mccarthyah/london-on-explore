@@ -10,7 +10,7 @@ var hud: CityHUD
 var light: DirectionalLight3D
 var env_p: Environment
 var sky_mat: ProceduralSkyMaterial
-var tod := 13.2
+var tod := 17.2  # low warm afternoon sun: faces separate, shadows fall east
 var tour := false
 var night := 0.0
 var _route: PackedVector2Array
@@ -41,8 +41,11 @@ func _boot() -> void:
 	player.name = "Player"
 	player.world = world
 	add_child(player)
-	player.place(Vector3(-1250.0, 0.0, 900.0), 32.0, -9.0)
-	player.global_position.y = world.surface_y(player.global_position.x, player.global_position.z) + 110.0
+	# start over the core rather than the western parks, and low enough that roofs,
+	# trees and drop shadows have parallax; the previous 110 m over Hyde Park showed
+	# an empty park block first, which read as "flat and barren"
+	player.place(Vector3(-620.0, 0.0, 1180.0), 24.0, -13.0)
+	player.global_position.y = world.surface_y(player.global_position.x, player.global_position.z) + 72.0
 	_make_train()
 	_build_route()
 	hud = CityHUD.new()

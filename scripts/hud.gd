@@ -20,7 +20,13 @@ var minimap: Minimap
 var compass: Compass
 var progress: ProgressBar
 var places_panel: PanelContainer
+var time_panel: PanelContainer
+var time_box: VBoxContainer
+var time_grid: GridContainer
 var time_slider: HSlider
+var reload_btn: Button
+var hint_lbl: Label
+var _probe_left := 1.0
 var ui_shown := true
 var places_shown := false
 var touch: TouchPad
@@ -95,60 +101,60 @@ func _ready() -> void:
 
 
 func _build_time() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	panel.offset_left = -210
-	panel.offset_top = -74
-	panel.offset_right = 210
-	panel.offset_bottom = -16
-	root.add_child(panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 2)
-	panel.add_child(box)
-	var row := HBoxContainer.new()
-	box.add_child(row)
+	time_panel = PanelContainer.new()
+	time_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	time_panel.offset_left = -210
+	time_panel.offset_top = -116
+	time_panel.offset_right = 210
+	time_panel.offset_bottom = -26
+	root.add_child(time_panel)
+	time_box = VBoxContainer.new()
+	time_box.add_theme_constant_override("separation", 4)
+	time_panel.add_child(time_box)
+
 	time_slider = HSlider.new()
 	time_slider.min_value = 0.0
 	time_slider.max_value = 24.0
 	time_slider.step = 0.05
-	time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	time_slider.custom_minimum_size = Vector2(280, 18)
+	time_slider.custom_minimum_size = Vector2(250, 26)
 	time_slider.value = 13.5 if main == null else main.tod
 	time_slider.value_changed.connect(func(v: float) -> void:
 		if main != null:
 			main.set_tod(v))
-	row.add_child(time_slider)
+	time_box.add_child(time_slider)
+
+	# a grid instead of a row: on a phone this lives on the left edge and has to
+	# stack, and 44 px is the smallest touch target that is not frustrating
+	time_grid = GridContainer.new()
+	time_grid.columns = 4
+	time_grid.add_theme_constant_override("h_separation", 6)
+	time_grid.add_theme_constant_override("v_separation", 6)
+	time_box.add_child(time_grid)
 	for preset in [["Dawn", 6.4], ["Noon", 13.0], ["Dusk", 19.1], ["Night", 22.4]]:
 		var b := Button.new()
 		b.text = String(preset[0])
 		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(74, 40)
 		b.pressed.connect(func() -> void:
 			time_slider.value = float(preset[1])
 			if main != null:
 				main.set_tod(float(preset[1])))
-		row.add_child(b)
-	var hint := Label.new()
-	hint.text = "drag to travel through the day - night windows light up on their own"
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.7, 0.76, 0.84, 0.8))
-	if OS.has_feature("web") or build_id != "":
-		var rrow := HBoxContainer.new()
-		rrow.add_theme_constant_override("separation", 8)
-		box.add_child(rrow)
-		var rb := Button.new()
-		rb.text = "Nuke caches + reload"
-		rb.custom_minimum_size = Vector2(180, 30)
-		rb.add_theme_font_size_override("font_size", 13)
-		rb.tooltip_text = "Clear Safari/CDN caches and fetch a fresh build"
-		rb.pressed.connect(_hard_reload)
-		rrow.add_child(rb)
-		var ver := Label.new()
-		ver.text = ("build %s" % build_id) if build_id != "" else "local build"
-		ver.add_theme_color_override("font_color", Color(0.72, 0.78, 0.9, 0.8))
-		ver.add_theme_font_size_override("font_size", 12)
-		rrow.add_child(ver)
+		time_grid.add_child(b)
 
-	box.add_child(hint)
+	if OS.has_feature("web") or build_id != "":
+		reload_btn = Button.new()
+		reload_btn.text = "Reload build"
+		reload_btn.focus_mode = Control.FOCUS_NONE
+		reload_btn.custom_minimum_size = Vector2(74, 40)
+		reload_btn.tooltip_text = "Clear Safari/CDN caches and fetch a fresh build"
+		reload_btn.pressed.connect(_hard_reload)
+		time_grid.add_child(reload_btn)
+
+	hint_lbl = Label.new()
+	hint_lbl.text = "drag to travel through the day - night windows light up on their own"
+	hint_lbl.add_theme_font_size_override("font_size", 11)
+	hint_lbl.add_theme_color_override("font_color", Color(0.7, 0.76, 0.84, 0.8))
+	time_box.add_child(hint_lbl)
 
 
 func _build_places() -> void:
@@ -263,7 +269,18 @@ func _set_touch(on: bool) -> void:
 	touch.active = on
 	if player != null:
 		player.look_from_raw_touch = not on
+	var vs: Vector2 = get_viewport().get_visible_rect().size
 	if on:
+		# iOS: the bottom edge belongs to the home-indicator swipe and the centre
+		# of the screen to look-drags, so the clock moves to the left edge
+		time_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		time_panel.offset_left = 10
+		time_panel.offset_top = maxf(150.0, vs.y * 0.28)
+		time_panel.offset_right = 186
+		time_panel.offset_bottom = time_panel.offset_top + 250
+		time_grid.columns = 2
+		hint_lbl.visible = false
+		time_slider.custom_minimum_size = Vector2(150, 34)
 		# the stick owns the bottom-left corner, so the map moves out of it
 		minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 		minimap.offset_left = -246
@@ -277,6 +294,14 @@ func _set_touch(on: bool) -> void:
 		help.offset_bottom = 150
 		info.add_theme_font_size_override("font_size", 15)
 	else:
+		time_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		time_panel.offset_left = -210
+		time_panel.offset_top = -116
+		time_panel.offset_right = 210
+		time_panel.offset_bottom = -26
+		time_grid.columns = 4
+		hint_lbl.visible = true
+		time_slider.custom_minimum_size = Vector2(250, 26)
 		minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 		minimap.offset_left = 16
 		minimap.offset_top = -256
@@ -305,6 +330,15 @@ func _process(_dt: float) -> void:
 	if player == null or world == null:
 		return
 	touch.player = player
+	# JavaScriptBridge returns nothing when queried from _ready; poll until the
+	# page has answered so the HUD can name the build the phone actually loaded
+	if build_id == "":
+		_probe_left -= _dt
+		if _probe_left <= 0.0:
+			build_id = _web_build_id()
+			_probe_left = 1.0
+			if build_id != "" and time_grid != null and reload_btn != null:
+				reload_btn.text = "Build " + build_id
 	minimap.player = player
 	minimap.world = world
 	minimap.city = city
@@ -325,7 +359,7 @@ func _process(_dt: float) -> void:
 	var cov := world.coverage()
 	progress.visible = cov < 0.995
 	if touch_on:
-		help.text = "left thumb stick to fly - drag anywhere else to look\nUP/DOWN climb - BOOST speed - MODE walk or fly\nDawn/Noon/Dusk/Night set the clock"
+		help.text = "left thumb stick to fly\ndrag the scene to look\nright side: UP/DOWN/BOOST/MODE\nclock lives on the left edge"
 	else:
 		help.text = "click to look around\nWASD move - Shift boost - Q/E down/up\nM street / drone - P places - H hide - T river tour\n[ and ] nudge the clock - J touch controls"
 
@@ -438,30 +472,87 @@ class TouchPad extends Control:
 	var buttons := {}
 	var hit := Rect2()
 
-	const R := 104.0
-	const KNOB := 48.0
-	const BTN := 96.0
-	const LOOK_SENS := 0.0055
+	var R := 104.0
+	var BTN := 94.0
+	var KNOB := 50.0
+	var portrait := false
+	# bottom clearance for the iOS home-indicator swipe zone
+	var M := 26.0
+	const LOOK_SENS := 0.0052
 	const DEAD := 0.16
 
 	func _ready() -> void:
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		focus_mode = Control.FOCUS_NONE
+		_layout()
+
+	## An anchored Control under a CanvasLayer reports size (0, 0) for the first
+	## frames. Layout from that and every control lands at negative coordinates -
+	## invisible, and with every touch falling through to the look zone, which is
+	## exactly the "I can only rotate the camera" report.
+	func _vp() -> Vector2:
+		var sz := size
+		if sz.x >= 80.0 and sz.y >= 80.0:
+			return sz
+		var win := get_window()
+		if win != null:
+			sz = win.get_visible_rect().size
+		if sz.x < 80.0 or sz.y < 80.0:
+			var ds: Vector2 = DisplayServer.window_get_size()
+			if ds.x > 80.0 and ds.y > 80.0:
+				sz = ds
+		if sz.x < 80.0 or sz.y < 80.0:
+			# never lay out blind: sizing off a zero rect puts every control and
+			# every hit zone off-screen, which reads to the user as "no controls"
+			sz = Vector2(1280.0, 720.0)
+		return sz
+
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			_layout()
+			queue_redraw()
+
 
 	func _layout() -> void:
-		base = Vector2(R + 62.0, size.y - R - 58.0)
-		var bx := size.x - BTN * 0.5 - 58.0
-		var by := size.y - BTN * 0.5 - 58.0
-		buttons = {
-			"UP": Rect2(Vector2(bx - BTN * 1.7, by - BTN * 0.1), Vector2(BTN, BTN)),
-			"DOWN": Rect2(Vector2(bx - BTN * 0.1, by - BTN * 0.1), Vector2(BTN, BTN)),
-			"BOOST": Rect2(Vector2(bx - BTN * 0.9, by - BTN * 1.95), Vector2(BTN, BTN)),
-			"MODE": Rect2(Vector2(bx - BTN * 1.7, by - BTN * 1.95), Vector2(BTN, BTN)),
-		}
+		var scr := _vp()
+		portrait = scr.y > scr.x * 1.08
+		# scale with the narrow axis: a fixed 236 px stick swallows a 390 px phone
+		R = clampf(scr.x * 0.13, 74.0, 118.0)
+		BTN = clampf(minf(scr.x, scr.y) * 0.115, 66.0, 104.0)
+		KNOB = R * 0.42
+		M = 26.0
+		base = Vector2(R + 46.0, scr.y - R - M - 22.0)
+		# explicit gaps: without them the padding in _zone() makes neighbouring
+		# buttons overlap, and a tap on BOOST lands on UP
+		var gap := maxf(14.0, BTN * 0.16)
+		var pitch := BTN + gap
+		if portrait:
+			var cx := scr.x - BTN - 34.0
+			var yb := scr.y - BTN - M - 22.0
+			buttons = {
+				"MODE": Rect2(Vector2(cx, yb), Vector2(BTN, BTN)),
+				"BOOST": Rect2(Vector2(cx, yb - pitch), Vector2(BTN, BTN)),
+				"DOWN": Rect2(Vector2(cx, yb - pitch * 2.0), Vector2(BTN, BTN)),
+				"UP": Rect2(Vector2(cx, yb - pitch * 3.0), Vector2(BTN, BTN)),
+			}
+		else:
+			var col_r := scr.x - BTN - 34.0
+			var col_l := col_r - pitch
+			var row_b := scr.y - BTN - M - 22.0
+			var row_t := row_b - pitch
+			buttons = {
+				"UP": Rect2(Vector2(col_l, row_t), Vector2(BTN, BTN)),
+				"DOWN": Rect2(Vector2(col_r, row_t), Vector2(BTN, BTN)),
+				"BOOST": Rect2(Vector2(col_l, row_b), Vector2(BTN, BTN)),
+				"MODE": Rect2(Vector2(col_r, row_b), Vector2(BTN, BTN)),
+			}
+
 
 	func _reposition(p: Vector2) -> void:
-		base = Vector2(clampf(p.x, R + 20.0, size.x * 0.42), clampf(p.y, R + 20.0, size.y - R - 20.0))
+		var scr := _vp()
+		base = Vector2(clampf(p.x, R + 20.0, scr.x * 0.44), clampf(p.y, R + 20.0, scr.y - R - M - 12.0))
 
 	func _zone(p: Vector2) -> String:
 		if base == Vector2.ZERO:
@@ -469,7 +560,7 @@ class TouchPad extends Control:
 		if p.distance_to(base) <= R * 1.55:
 			return "stick"
 		for k in buttons:
-			if (buttons[k] as Rect2).grow(10.0).has_point(p):
+			if (buttons[k] as Rect2).grow(6.0).has_point(p):
 				return "btn:" + String(k)
 		return "look"
 
@@ -592,8 +683,10 @@ class TouchPad extends Control:
 				player.touch_boost = false
 
 	func _process(_dt: float) -> void:
-		if stick_owner != -1 or fingers.size() > 0:
-			queue_redraw()
+		# cheap (a dozen primitives) and it keeps the pad correct through an
+		# orientation change, where the first _layout() may have used size (0, 0)
+		_layout()
+		queue_redraw()
 
 	func _draw() -> void:
 		_layout()

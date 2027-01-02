@@ -17,7 +17,7 @@ const DECAL := 0.02
 const SUN_OFF := Vector2(0.72, 0.34)
 const CHUNK := 500.0
 const RADIUS := 6
-const FINE := 34.0
+const GROUND_CELLS := 14
 const FAR_LOD := 4
 const BATCH := 2
 
@@ -163,8 +163,8 @@ func _build_base() -> void:
 	var hgt := PackedFloat32Array()
 	hgt.resize((nx + 1) * (nz + 1))
 	var cols2: Array = []
-	for ix in range(nx + 1):
-		for iz in range(nz + 1):
+	for iz in range(nz + 1):
+		for ix in range(nx + 1):
 			var wx := x0 + float(ix) * step
 			var wz := z0 + float(iz) * step
 			hgt[iz * (nx + 1) + ix] = ground_height(wx, wz) - 1.8
@@ -317,6 +317,10 @@ func _emit_lake(st: SurfaceTool, ring: PackedVector2Array, _hw: float) -> void:
 	for i in range(ring.size()):
 		var a: Vector2 = ring[i]
 		var b: Vector2 = ring[(i + 1) % ring.size()]
+		if (a - c).cross(b - c) < 0.0:
+			var tmp := a
+			a = b
+			b = tmp
 		var col := Color(0.72, 0.80, 0.66, 0.35)
 		Geo.emit_tri(st, Vector3(c.x, CityData.river_level(c.x) + 0.2, c.y), Vector3(a.x, CityData.river_level(a.x) + 0.2, a.y), Vector3(b.x, CityData.river_level(b.x) + 0.2, b.y), col)
 
@@ -484,8 +488,9 @@ func _build_chunk(k: Vector2i) -> void:
 
 
 func _emit_fine_ground(st: SurfaceTool, ox: float, oz: float, lod: int) -> void:
-	var step := FINE if lod == 0 else FINE * 2.0
-	var n := int(CHUNK / step)
+	# Divide the full chunk so neither detail level leaves a strip of bare base.
+	var n := GROUND_CELLS if lod == 0 else GROUND_CELLS / 2
+	var step := CHUNK / float(n)
 	for ix in range(n):
 		for iz in range(n):
 			var x0 := ox + float(ix) * step
@@ -819,7 +824,8 @@ func _emit_rows(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, box
 			var roof := Color(0.21, 0.185, 0.17, ROOF)
 			var hgt := lerpf(5.4, 8.6, Geo.hash2(int(px * 0.5), int(pz * 0.5), 43))
 			if lod == 1:
-				Geo.emit_quad(st, Vector3(px - w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz + d * 0.7), Vector3(px - w * 0.7, y + hgt, pz + d * 0.7), roof)
+				# Distant chunks can stay loaded as the player approaches.
+				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, roof)
 			else:
 				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, Color(0.34, 0.32, 0.31, ROOF))
 				Geo.emit_prism(st, px, pz, y + hgt, y + hgt + lerpf(1.8, 4.2, h1), w * 1.06, d * 1.06, roof, false)

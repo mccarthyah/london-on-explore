@@ -114,9 +114,9 @@ static func smooth(pts: PackedVector2Array, iterations: int = 1) -> PackedVector
 
 ## ---- mesh emission (everything writes into one SurfaceTool) ----
 
-## Emit two triangles so we never have to track absolute SurfaceTool indices.
+## Godot renders clockwise faces. Keep the lighting normal on that same side.
 static func emit_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
-	var n := (b - a).cross(c - a)
+	var n := (c - a).cross(b - a)
 	if n.length_squared() < 0.000001:
 		return
 	n = n.normalized()
@@ -127,7 +127,8 @@ static func emit_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: C
 
 
 static func emit_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
-	var n := (b - a).cross(d - a)
+	# Drape horizontal surfaces face up. Vertical walls keep the caller's order.
+	var n := (d - a).cross(b - a)
 	if n.length_squared() < 0.000001:
 		return
 	if n.y < 0.0:
@@ -182,10 +183,10 @@ static func emit_box(st: SurfaceTool, cx: float, cz: float, y0: float, y1: float
 	var t1 := b1 + Vector3(0.0, y1 - y0, 0.0)
 	var t2 := b2 + Vector3(0.0, y1 - y0, 0.0)
 	var t3 := b3 + Vector3(0.0, y1 - y0, 0.0)
-	emit_quad(st, b1, b0, t0, t1, wall)
-	emit_quad(st, b2, b1, t1, t2, wall)
-	emit_quad(st, b3, b2, t2, t3, wall)
-	emit_quad(st, b0, b3, t3, t0, wall)
+	emit_quad(st, b0, b1, t1, t0, wall)
+	emit_quad(st, b1, b2, t2, t1, wall)
+	emit_quad(st, b2, b3, t3, t2, wall)
+	emit_quad(st, b3, b0, t0, t3, wall)
 	emit_quad(st, t0, t1, t2, t3, roof)
 
 
@@ -202,7 +203,8 @@ static func emit_prism(st: SurfaceTool, cx: float, cz: float, y0: float, y1: flo
 	emit_tri(st, c, e, apex, col)
 	emit_tri(st, e, a, apex, col)
 	if with_base:
-		emit_quad(st, a, b, c, e, col)
+		emit_tri(st, a, e, c, col)
+		emit_tri(st, a, c, b, col)
 
 
 static func emit_cone(st: SurfaceTool, cx: float, cz: float, y0: float, h: float, r: float, col: Color, seg: int = 6) -> void:

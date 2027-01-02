@@ -21,7 +21,10 @@ on:
 # One deploy at a time; a newer push supersedes an in-flight deploy.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # Never cancel a mid-flight deploy. Cancelling between upload-pages-artifact and
+  # deploy-pages can leave the environment pinned to the previous artifact, which
+  # looks exactly like "I pushed and the site never changed".
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -45,6 +48,12 @@ jobs:
             test -s "docs/$f" || { echo "missing docs/$f - run tools/publish_pages.sh"; exit 1; }
           done
           grep -q 'index.pck' docs/index.html || { echo "index.html does not load index.pck"; exit 1; }
+          grep -q 'BUILD_ID' docs/index.html || { echo "index.html is not stamped"; exit 1; }
+          grep -q 'serviceWorker' docs/index.html || { echo "index.html does not register the worker"; exit 1; }
+          test -s docs/build.txt || { echo "missing docs/build.txt"; exit 1; }
+          test -s docs/sw.js || { echo "missing docs/sw.js"; exit 1; }
+          node --check docs/sw.js
+          echo "serving build: $(cat docs/build.txt)"
           echo "payload ok: $(du -sh docs | cut -f1)"
 
       - name: Note the publishing branch

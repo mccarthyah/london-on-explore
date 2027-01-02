@@ -50,22 +50,31 @@ void fragment() {
 		alb = albedo_v;
 		emis = albedo_v * 3.2;
 		rough = 1.0;
-	} else if (role > 0.015 && role < 0.05) {
+	} else if (role > 0.015 && role < 0.03) {
 		// baked drop shadow: an intentionally flat dark polygon. The Compatibility
 		// renderer's real shadow map is not something to bet the whole look on,
 		// and contact is what stops massing reading as cut-out paper.
 		alb = albedo_v * 0.60;
 		rough = 1.0;
 		spec = 0.0;
+	} else if (role >= 0.09 && role < 0.11) {
+		// painted street furniture and vehicles: flat colour with a hard gloss, no terrain
+		// noise, so a car or a sign post never blends into the asphalt it stands on
+		alb = albedo_v * 1.06;
+		rough = 0.42;
+		spec = 0.45;
+		emis = vec3(0.0);
 	} else if (role >= 0.11 && role < 0.20) {
 		// rooftops. They used to fall through to the terrain branch, so every flat
 		// roof was rendered as dirt with green speckle - which is a large part of why
 		// close-up buildings looked "built all wrong". Membrane + gravel ballast.
 		float seam = hash12(floor(facade_uv * 0.115));
 		float grit = hash12(floor(facade_uv * 3.4));
-		alb = albedo_v * mix(0.86, 1.10, 0.55 * seam + 0.45 * grit);
-		alb = mix(alb, vec3(0.19, 0.19, 0.21), 0.16 * seam);
-		rough = mix(0.88, 0.70, seam);
+		// deliberately lighter and cooler than any terrain albedo: a rooftop that matches
+		// the ground colour reads as a hole in the building, which is the "no roof" report
+		alb = albedo_v * mix(1.05, 1.35, 0.55 * seam + 0.45 * grit);
+		alb = mix(alb, vec3(0.40, 0.41, 0.44), 0.30);
+		rough = mix(0.85, 0.66, seam);
 		spec = 0.12;
 		emis = vec3(0.0);
 	} else if (role < 0.20) {

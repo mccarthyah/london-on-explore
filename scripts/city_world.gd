@@ -9,6 +9,8 @@ extends Node3D
 
 const PAVED := 0.08
 const ROOF := 0.14
+const FOLIAGE := 0.04
+const PROP := 0.10
 const DECAL := 0.02
 # unit-ish direction shadows fall, for the baked drop quads: the default clock
 # puts the sun in the west, so contact shadows stretch east and slightly south
@@ -549,14 +551,18 @@ func lod_want_car(cls: String, _a: Vector2, _b: Vector2) -> bool:
 func _emit_car(st: SurfaceTool, a: Vector2, b: Vector2) -> void:
 	var t := 0.5
 	var p := a.lerp(b, t)
-	var y := surface_y(p.x, p.y) + 0.8
+	if masks.road_clearance(p.x, p.y) > 11.0:
+		return
+	# seat on the pavement, not on surface_y(): surface_y includes building roofs, so a
+	# car placed beside a tall box floated several metres above the street
+	var y := float(road_callable_cb(p)) + 0.55
 	var dir := (b - a).normalized()
 	var nrm := Vector2(-dir.y, dir.x) * 1.1
 	var side := 1.0 if Geo.hash2(int(a.x), int(a.y), 8) > 0.5 else -1.0
 	var c := Vector3(p.x + nrm.x * side, y, p.y + nrm.y * side)
 	var cols := [
-		Color(0.55, 0.12, 0.12, 0.0), Color(0.75, 0.75, 0.78, 0.0), Color(0.15, 0.16, 0.20, 0.0),
-		Color(0.20, 0.30, 0.45, 0.0), Color(0.62, 0.60, 0.55, 0.0),
+		Color(0.55, 0.12, 0.12, PROP), Color(0.75, 0.75, 0.78, PROP), Color(0.15, 0.16, 0.20, PROP),
+		Color(0.20, 0.30, 0.45, PROP), Color(0.62, 0.60, 0.55, PROP),
 	]
 	var col: Color = cols[int(Geo.hash2(int(a.x * 0.1), int(a.y * 0.1), 23) * 4.99)]
 	var ang := atan2(dir.x, dir.y)
@@ -591,7 +597,7 @@ func _emit_lamps(st: SurfaceTool, ox: float, oz: float, lod: int) -> void:
 	var sp := _grid_spacing(masks.density_at(ox + CHUNK * 0.5, oz + CHUNK * 0.5))
 	if sp <= 0.0 or sp > 220.0:
 		return
-	var post := Color(0.16, 0.16, 0.17, 0.0)
+	var post := Color(0.16, 0.16, 0.17, PROP)
 	var head := Color(1.0, 0.78, 0.42, 0.94)
 	var i0 := int(floorf(ox / sp))
 	var j0 := int(floorf(oz / sp))
@@ -764,7 +770,7 @@ func _emit_midrise(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, 
 			Geo.emit_box(st, px, pz, y - 5.0, y + h, w, d, brick, Color(0.28, 0.28, 0.30, ROOF))
 			Geo.emit_box(st, px, pz, y + h - 0.6, y + h + 0.8, w + 0.9, d + 0.9, brick.darkened(0.18), Color(0.28, 0.28, 0.30, ROOF))
 			_shadow_quad(st, px, pz, w, d, h)
-			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, 0.0), Color(0.34, 0.34, 0.36, ROOF))
+			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, ROOF), Color(0.34, 0.34, 0.36, ROOF))
 		_boxes_add(boxes, px, pz, w, d, y + h)
 
 
@@ -810,7 +816,7 @@ func _emit_rows(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, box
 				Color(0.48, 0.50, 0.55, 0.36), Color(0.68, 0.55, 0.44, 0.36),
 			]
 			var wall: Color = hues[int(Geo.hash2(int(px), int(pz), 13) * 7.99)]
-			var roof := Color(0.29, 0.26, 0.24, 0.0)
+			var roof := Color(0.21, 0.185, 0.17, ROOF)
 			var hgt := lerpf(5.4, 8.6, Geo.hash2(int(px * 0.5), int(pz * 0.5), 43))
 			if lod == 1:
 				Geo.emit_quad(st, Vector3(px - w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz + d * 0.7), Vector3(px - w * 0.7, y + hgt, pz + d * 0.7), roof)
@@ -862,12 +868,13 @@ func _emit_pois(st: SurfaceTool, k: Vector2i, boxes: PackedFloat32Array) -> void
 		var cls := String(p["cls"])
 		var y := ground_height(x, z)
 		var wall := Color(0.58, 0.56, 0.52, 0.36)
-		var roof := Color(0.26, 0.27, 0.29, 0.0)
+		var roof := Color(0.30, 0.31, 0.32, ROOF)
+		var parapet := h > 7.0
 		match cls:
 			"office", "tower":
 				wall = Color(0.52, 0.58, 0.62, 0.66)
 				Geo.emit_box(st, x, z, y - 1.5, y + h, w, d, wall, roof)
-				Geo.emit_box(st, x, z, y + h, y + h + 5.0, w * 0.35, d * 0.35, Color(0.4, 0.42, 0.45, 0.0), Color(0.25, 0.25, 0.27, ROOF))
+				Geo.emit_box(st, x, z, y + h, y + h + 5.0, w * 0.35, d * 0.35, Color(0.4, 0.42, 0.45, ROOF), Color(0.25, 0.25, 0.27, ROOF))
 			"civic", "library", "museum", "cinema", "historic":
 				wall = Color(0.66, 0.62, 0.54, 0.36) if cls != "historic" else Color(0.42, 0.28, 0.24, 0.36)
 				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, Color(0.32, 0.30, 0.28, ROOF))
@@ -889,17 +896,17 @@ func _emit_pois(st: SurfaceTool, k: Vector2i, boxes: PackedFloat32Array) -> void
 				Geo.emit_cone(st, x - d * 0.55, z - d * 0.4, y + h * 0.5, h * 0.6, w * 0.30, Color(0.74, 0.72, 0.66, 0.36), 6)
 			"watertower":
 				Geo.emit_cone(st, x, z, y + h * 0.55, h * 0.35, w * 0.75, Color(0.5, 0.5, 0.52, 0.36), 10)
-				Geo.emit_box(st, x, z, y, y + h * 0.6, 3.0, 3.0, Color(0.45, 0.45, 0.47, 0.0), Color(0.45, 0.45, 0.47, ROOF))
+				Geo.emit_box(st, x, z, y, y + h * 0.6, 3.0, 3.0, Color(0.45, 0.45, 0.47, ROOF), Color(0.45, 0.45, 0.47, ROOF))
 			"silo":
 				for i in range(4):
 					Geo.emit_cone(st, x, z + float(i) * 12.0 - 18.0, y, h, 5.5, Color(0.72, 0.70, 0.64, 0.0), 8)
 			"sports":
 				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.56, 0.56, 0.58, 0.36), Color(0.4, 0.4, 0.42, ROOF))
-				Geo.emit_box(st, x, z, y + 0.2, y + 0.5, w * 0.7, d * 0.7, Color(0.16, 0.36, 0.18, 0.0), Color(0.16, 0.36, 0.18, ROOF))
+				Geo.emit_box(st, x, z, y + 0.2, y + 0.5, w * 0.7, d * 0.7, Color(0.16, 0.36, 0.18, ROOF), Color(0.16, 0.36, 0.18, ROOF))
 			"market":
 				Geo.emit_box(st, x, z, y - 0.8, y + h, w, d, Color(0.64, 0.62, 0.56, 0.36), Color(0.5, 0.49, 0.46, ROOF))
 				for i in range(4):
-					Geo.emit_box(st, x - w * 0.4 + float(i) * w * 0.27, z, y + h, y + h + 3.0, w * 0.22, d * 0.8, Color(0.72, 0.71, 0.66, 0.0), Color(0.62, 0.62, 0.6, ROOF))
+					Geo.emit_box(st, x - w * 0.4 + float(i) * w * 0.27, z, y + h, y + h + 3.0, w * 0.22, d * 0.8, Color(0.72, 0.71, 0.66, ROOF), Color(0.62, 0.62, 0.6, ROOF))
 			"transit":
 				Geo.emit_box(st, x, z, y - 0.6, y + h, w, d, Color(0.58, 0.55, 0.50, 0.36), Color(0.36, 0.36, 0.38, ROOF))
 			"airport":
@@ -909,6 +916,13 @@ func _emit_pois(st: SurfaceTool, k: Vector2i, boxes: PackedFloat32Array) -> void
 				pass
 			_:
 				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, roof)
+		if parapet:
+			# parapet lip + rooftop plant, same treatment the towers get
+			Geo.emit_box(st, x, z, y + h - 0.6, y + h + 0.8, w + 0.9, d + 0.9,
+				wall.darkened(0.18), Color(0.30, 0.31, 0.32, ROOF))
+			if h > 14.0:
+				Geo.emit_box(st, x - w * 0.2, z + d * 0.15, y + h - 0.2, y + h + 2.4,
+					w * 0.22, d * 0.24, Color(0.36, 0.36, 0.38, ROOF), Color(0.3, 0.3, 0.32, ROOF))
 		if h > 6.0:
 			_boxes_add(boxes, x, z, w, d, y + h)
 
@@ -951,18 +965,18 @@ func _emit_tree(st: SurfaceTool, x: float, z: float, kind: int, _lod: int) -> vo
 	var y := ground_height(x, z)
 	var h := lerpf(7.0, 17.0, r)
 	var rad := lerpf(2.2, 4.6, r2)
-	var trunk := Color(0.24, 0.18, 0.13, 0.0)
+	var trunk := Color(0.24, 0.18, 0.13, FOLIAGE)
 	Geo.emit_box(st, x, z, y - 0.2, y + h * 0.42, 0.7, 0.7, trunk, trunk)
 	_shadow_quad(st, x, z, rad * 1.5, rad * 1.4, h * 0.55)
 	var greens := [
-		Color(0.11, 0.24, 0.10, 0.0), Color(0.16, 0.30, 0.12, 0.0), Color(0.09, 0.21, 0.12, 0.0),
-		Color(0.20, 0.31, 0.13, 0.0), Color(0.13, 0.26, 0.16, 0.0),
+		Color(0.11, 0.24, 0.10, FOLIAGE), Color(0.16, 0.30, 0.12, FOLIAGE), Color(0.09, 0.21, 0.12, FOLIAGE),
+		Color(0.20, 0.31, 0.13, FOLIAGE), Color(0.13, 0.26, 0.16, FOLIAGE),
 	]
 	var g: Color = greens[int(r2 * 4.99)]
 	if kind == 2:
-		g = g.lerp(Color(0.18, 0.29, 0.12, 0.0), 0.4)
+		g = g.lerp(Color(0.18, 0.29, 0.12, FOLIAGE), 0.4)
 	if r > 0.72:
-		Geo.emit_cone(st, x, z, y + h * 0.25, h * 0.95, rad * 0.62, Color(0.08, 0.20, 0.11, 0.0), 6)
+		Geo.emit_cone(st, x, z, y + h * 0.25, h * 0.95, rad * 0.62, Color(0.08, 0.20, 0.11, FOLIAGE), 6)
 	else:
 		Geo.emit_prism(st, x, z, y + h * 0.36, y + h, rad * 2.1, rad * 1.9, g)
 		Geo.emit_prism(st, x, z, y + h * 0.62, y + h * 1.16, rad * 1.4, rad * 1.3, g.lightened(0.06))

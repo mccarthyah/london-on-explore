@@ -215,6 +215,23 @@ mesh per chunk (35-54 % with ~48 distinct levels, versus a single value before).
 `tools/render_preview.py` mirrors the old flat table and is now knowingly divergent
 for ground swatches; treat role_check as authoritative.
 
+## One role band per surface kind, and the invariant that keeps it honest
+
+Everything the city draws shares a single material, so the vertex-colour alpha is a role
+code the shader branches on: `0.0` bare terrain, `0.02` baked shadow, `0.04` foliage,
+`0.08` paved, `0.10` painted props (cars, sign posts), `0.14` roof, `0.36`/`0.66`
+facade and glass, `0.94` lamp. The bands exist so a surface can be audited, and
+`tools/role_check.gd` enforces one rule: **no triangle at building height may carry the
+terrain role.** A rooftop left on that role is painted in ground colour, which is what
+"buildings are just 2 walls and no roof" actually was - the roof was there, drawn in the
+same colour as the street around it.
+
+The first pass at fixing that rewrote the *literal* roof colours and missed every roof
+held in a variable (`var roof := Color(0.26, 0.27, 0.29, 0.0)` for POI blocks and
+houses), so those rooftops stayed invisible - the reason the complaint survived one
+round of fixes. Trees and street furniture also used to share the terrain role, which
+made the invariant unstatable; they have their own bands now.
+
 ## Why buildings used to look wrong up close
 
 Two real bugs, both visible in the phone screenshots. Roofs carried the terrain role,

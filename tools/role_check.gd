@@ -34,6 +34,7 @@ func _initialize() -> void:
 		var bands := {}
 		var glum: Array = []
 		var hmax := 0.0
+		var painted := 0
 		for t in range(tris):
 			var i0 := t * 3
 			var a: float = cols[i0].a
@@ -46,8 +47,12 @@ func _initialize() -> void:
 				band = "facade"
 			elif a > 0.11:
 				band = "roof"
+			elif a >= 0.09:
+				band = "prop"
 			elif a > 0.05:
 				band = "paved"
+			elif a > 0.03:
+				band = "foliage"
 			elif a > 0.015:
 				band = "decal"
 			else:
@@ -55,6 +60,17 @@ func _initialize() -> void:
 			bands[band] = int(bands.get(band, 0)) + 1
 			if band == "ground":
 				glum.append(cols[i0].get_luminance())
+				# A surface well above the terrain that still carries the terrain role is a
+				# building painted in ground colour - which is literally "no roof". Foliage
+				# shares this role legitimately, so green vertices are excluded.
+				var hgt := 0.0
+				for u in range(3):
+					hgt = maxf(hgt, verts[i0 + u].y - w.ground_height(verts[i0 + u].x, verts[i0 + u].z))
+				if hgt > 6.0:
+					painted += 1
+					if painted <= 3:
+						print("   FAIL a %.0f m high surface uses the terrain role at (%0.0f, %0.0f) col %s"
+							% [hgt, verts[i0].x, verts[i0].z, cols[i0]])
 			elif band == "facade" or band == "glass":
 				# height above the terrain under that exact vertex: a chunk y range would
 				# be meaningless because the land itself drops ~30 m into the river valley
@@ -62,7 +78,7 @@ func _initialize() -> void:
 					var vv: Vector3 = verts[i0 + v]
 					hmax = maxf(hmax, vv.y - w.ground_height(vv.x, vv.z))
 		var parts: Array[String] = []
-		for key in ["ground", "paved", "roof", "facade", "glass", "decal", "lamp"]:
+		for key in ["ground", "paved", "roof", "facade", "glass", "foliage", "prop", "decal", "lamp"]:
 			if bands.has(key):
 				parts.append("%s %d" % [key, bands[key]])
 		var gmean := 0.0
@@ -87,6 +103,9 @@ func _initialize() -> void:
 			fails += 1
 		if spread < 0.06:
 			print("   FAIL ground spread will read as grey whatever the shader does")
+			fails += 1
+		if painted > 0:
+			print("   FAIL %d building-height surfaces still use the terrain role" % painted)
 			fails += 1
 		if int(bands.get("facade", 0)) > 40 and int(bands.get("roof", 0)) == 0:
 			print("   FAIL facade tris but no roof band: roofs fall through to terrain")

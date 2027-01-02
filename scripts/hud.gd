@@ -32,6 +32,8 @@ var ui_shown := true
 var places_shown := false
 var touch: TouchPad
 var touch_on := false
+var labels: PlaceLabels
+var labels_on := true
 var build_id := ""
 
 
@@ -41,6 +43,10 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	labels = PlaceLabels.new()
+	labels.name = "PlaceLabels"
+	root.add_child(labels)
 
 	# added first so every other widget keeps input priority over the touch layer
 	touch = TouchPad.new()
@@ -327,6 +333,11 @@ func _set_touch(on: bool) -> void:
 		info.add_theme_font_size_override("font_size", 13)
 
 
+func toggle_labels() -> void:
+	labels_on = not labels_on
+	labels.visible = labels_on and ui_shown
+
+
 func toggle_touch() -> void:
 	_set_touch(not touch_on)
 
@@ -362,6 +373,8 @@ func _process(_dt: float) -> void:
 		return
 	_sync_pad_block()
 	touch.player = player
+	if labels.city == null and city != null:
+		labels.setup(city, world, player)
 	# JavaScriptBridge returns nothing when queried from _ready; poll until the
 	# page has answered so the HUD can name the build the phone actually loaded
 	if build_id == "":
@@ -391,9 +404,9 @@ func _process(_dt: float) -> void:
 	var cov := world.coverage()
 	progress.visible = cov < 0.995
 	if touch_on:
-		help.text = "left thumb stick to fly\ndrag the scene to look\nright side: UP/DOWN/BOOST/MODE\nclock lives on the left edge"
+		help.text = "left thumb stick to fly\ndrag the scene to look\nright side: UP/DOWN/BOOST/MODE\nclock lives on the left edge\nL labels"
 	else:
-		help.text = "click to look around\nWASD move - Shift boost - Q/E down/up\nM street / drone - P places - H hide - T river tour\n[ and ] nudge the clock - J touch controls"
+		help.text = "click to look around\nWASD move - Shift boost - Q/E down/up\nM street / drone - P places - H hide - T river tour\n[ and ] nudge the clock - J touch controls - L labels"
 
 
 class Minimap extends Control:
@@ -492,6 +505,166 @@ class Compass extends Control:
 ## hit-routes touches itself, because Godot's anchored Controls cannot express
 ## "stick follows wherever the thumb landed" and because real Buttons sized for a
 ## mouse are unusable on a phone.
+## Map labels projected into screen space: street, avenue, park, water and place names
+## from CityData. Deliberately not Label3D - a real Label3D per name means a text mesh and
+## a font atlas per label, which is the wrong cost on a phone, and it cannot do screen
+## space decluttering. This draws text into one Control, keeps a name per on-screen pixel
+## budget, and only ever shows what the data actually names.
+class PlaceLabels extends Control:
+	var city: CityData
+	var world: CityWorld
+	var player: CityPlayer
+	var items: Array = []
+	var _font: Font
+	var _budget := 14
+
+	const STYLE := {
+		"motorway": [Color(1.0, 0.86, 0.42), 5200.0, 1.0],
+		"arterial": [Color(0.96, 0.97, 1.0), 2600.0, 2.0],
+		"street": [Color(0.78, 0.82, 0.88), 1150.0, 3.0],
+		"avenue": [Color(0.86, 0.9, 0.96), 1900.0, 2.4],
+		"water": [Color(0.6, 0.82, 0.98), 5200.0, 1.4],
+		"park": [Color(0.66, 0.9, 0.66), 2000.0, 2.6],
+		"place": [Color(0.98, 0.86, 0.6), 2400.0, 2.2],
+		"district": [Color(1.0, 0.74, 0.36), 7000.0, 0.6],
+	}
+
+	func _ready() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		focus_mode = Control.FOCUS_NONE
+		_font = ThemeDB.fallback_font
+
+	func setup(c: CityData, w: CityWorld, pl: CityPlayer) -> void:
+		city = c
+		world = w
+		player = pl
+		items.clear()
+		if city == null:
+			return
+		for r in city.roads:
+			var mp := _mid(r["pts"])
+			if mp == Vector2.INF:
+				continue
+			var cls := String(r["cls"])
+			var kind := "street"
+			if cls == "motorway":
+				kind = "motorway"
+			elif cls == "arterial":
+				kind = "arterial"
+			_add(String(r["name"]), mp, kind)
+		# the north-south and east-west name lines are authored with real coordinates,
+		# so they can be placed exactly where the map says they run
+		for a in city.avenues:
+			var ax := Geo.project_xz(float(a["lon"]), Geo.LAT0)
+			_add(String(a["name"]), Vector2(ax.x, ax.y), "avenue")
+		for cr in city.crossrows:
+			var cx := Geo.project_xz(Geo.LON0, float(cr["lat"]))
+			_add(String(cr["name"]), Vector2(cx.x, cx.y), "arterial")
+		for wt in city.water:
+			var mp2 := _mid(wt["pts"])
+			if mp2 == Vector2.INF:
+				continue
+			_add(String(wt["name"]), mp2, "water")
+		for pk in city.parks:
+			var ring: PackedVector2Array = pk["ring"]
+			if ring.is_empty():
+				continue
+			var sum := Vector2.ZERO
+			for q in ring:
+				sum += q
+			_add(String(pk["name"]), sum / float(ring.size()), "park")
+		for po in city.pois:
+			_add(String(po["name"]), Vector2(float(po["x"]), float(po["z"])), "place")
+		for d in city.districts:
+			_add(String(d["name"]), Vector2(float(d["x"]), float(d["z"])), "district")
+
+	func _mid(pts: Variant) -> Vector2:
+		## _finalise() turns authored [lon,lat,...] into world XZ, but a GeoJSON overlay
+		## may arrive either way, so accept both and hand back one representative point.
+		if typeof(pts) == TYPE_PACKED_VECTOR2_ARRAY:
+			var a: PackedVector2Array = pts
+			if a.size() == 0:
+				return Vector2.INF
+			return a[a.size() / 2]
+		if typeof(pts) == TYPE_PACKED_FLOAT64_ARRAY:
+			var b: PackedFloat64Array = pts
+			if b.size() < 4:
+				return Vector2.INF
+			var i := (b.size() / 4) * 2
+			return Geo.project_xz(float(b[i]), float(b[i + 1]))
+		return Vector2.INF
+
+
+	func _add(name: String, xz: Vector2, kind: String) -> void:
+		if name == "" or not STYLE.has(kind):
+			return
+		var y := 8.0
+		if world != null:
+			y = world.ground_height(xz.x, xz.y) + 7.0
+		items.append({"n": name, "p": Vector3(xz.x, y, xz.y), "k": kind})
+
+	func _process(_dt: float) -> void:
+		if visible and player != null:
+			queue_redraw()
+
+	func _draw() -> void:
+		if player == null or _font == null:
+			return
+		var cam := player.camera()
+		if cam == null:
+			return
+		var fwd: Vector3 = -cam.global_transform.basis.z
+		var cs := size
+		if cs.x < 40.0:
+			var win := get_window()
+			cs = win.get_visible_rect().size if win != null else Vector2(1280, 720)
+		var picks: Array = []
+		for it in items:
+			var wp: Vector3 = it["p"]
+			var to := wp - cam.global_position
+			var d := to.length()
+			var st: Array = STYLE[it["k"]]
+			if d > float(st[1]) or d < 45.0:
+				continue
+			if to.dot(fwd) < 24.0:
+				continue  # behind the camera: unproject_position would mirror it
+			var sp := cam.unproject_position(wp)
+			if sp.x < -80.0 or sp.y < 24.0 or sp.x > cs.x + 80.0 or sp.y > cs.y - 8.0:
+				continue
+			picks.append({"d": d, "pr": float(st[2]), "sp": sp, "n": String(it["n"]), "c": st[0]})
+		picks.sort_custom(_by_priority)
+		var taken: Array[Rect2] = []
+		for pk in picks:
+			if taken.size() >= _budget:
+				break
+			var sp: Vector2 = pk["sp"]
+			var fs := int(clampf(9000.0 / maxf(float(pk["d"]), 60.0), 11.0, 19.0))
+			var txt := String(pk["n"])
+			var ts := _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			var pos := Vector2(sp.x - ts.x * 0.5, sp.y)
+			var box := Rect2(pos - Vector2(4, ts.y + 2), ts + Vector2(8, 5))
+			var clash := false
+			for t in taken:
+				if t.intersects(box):
+					clash = true
+					break
+			if clash:
+				continue
+			taken.append(box)
+			var col: Color = pk["c"]
+			var fade := clampf(1.25 - float(pk["d"]) / 5000.0, 0.42, 1.0)
+			draw_rect(box, Color(0.02, 0.03, 0.05, 0.5 * fade))
+			draw_string(_font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col.r, col.g, col.b, fade))
+			draw_rect(Rect2(Vector2(sp.x - 1.0, sp.y + 1.0), Vector2(2.0, 4.0)),
+				Color(col.r, col.g, col.b, 0.55 * fade))
+
+	func _by_priority(a: Dictionary, b: Dictionary) -> bool:
+		var sa := float(a["pr"]) * 1000.0 + float(a["d"])
+		var sb := float(b["pr"]) * 1000.0 + float(b["d"])
+		return sa < sb
+
+
 class TouchPad extends Control:
 	var player: CityPlayer
 	var active := false
@@ -519,6 +692,8 @@ class TouchPad extends Control:
 	var block: Array[Rect2] = []
 	# bottom clearance for the iOS home-indicator swipe zone
 	var M := 26.0
+	const CAPTURE := 1.85
+	const SAFE_RING := 96.0
 	const LOOK_SENS := 0.0052
 	const DEAD := 0.16
 
@@ -616,14 +791,24 @@ class TouchPad extends Control:
 	func _zone(p: Vector2) -> String:
 		if base == Vector2.ZERO:
 			_layout()
-		if p.distance_to(base) <= R * 1.55:
-			return "stick"
+		# buttons are resolved first: on a 390 px wide screen the inert ring around the
+		# stick would otherwise sit on top of BOOST and MODE and quietly eat their taps,
+		# which is the same class of bug as the stick itself being untappable
 		for k in buttons:
 			if (buttons[k] as Rect2).grow(6.0).has_point(p):
 				return "btn:" + String(k)
+		var d := p.distance_to(base)
+		# Capture well past the drawn ring: a thumb lands where it lands, and a touch that
+		# misses the stick should not spin the camera. Between capture and the safe radius
+		# a touch is claimed and deliberately does nothing, so resting a thumb beside the
+		# stick - the common case on a narrow phone - is inert instead of a look drag.
+		if d <= R * CAPTURE:
+			return "stick"
+		if d <= R * CAPTURE + SAFE_RING:
+			return "safe"
 		return "look"
 
-	## The single entry point for pad input. Returns true when the event was consumed.
+
 	func push(e: InputEvent) -> bool:
 		var idx := -999
 		var kind := ""
@@ -683,6 +868,8 @@ class TouchPad extends Control:
 				_stick_to(pos)
 			elif z.begins_with("btn:"):
 				_press(z.substr(4))
+			elif z == "safe":
+				fingers[idx] = "safe"
 			else:
 				fingers[idx] = "look:" + str(pos.x) + "," + str(pos.y)
 		elif kind == "up":
@@ -779,7 +966,9 @@ class TouchPad extends Control:
 		draw_string(f, Vector2(8, 18), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.55, 0.95, 0.75, 0.95))
 		var ink := Color(0.92, 0.95, 1.0, 0.9)
 		var soft := Color(0.10, 0.13, 0.18, 0.34)
-		draw_circle(base, R, soft)
+		draw_arc(base, R * CAPTURE + SAFE_RING, 0.0, TAU, 56, Color(0.9, 0.94, 1.0, 0.07), 2.0)
+		draw_arc(base, R * CAPTURE, 0.0, TAU, 48, Color(0.9, 0.94, 1.0, 0.10), 1.5)
+		draw_circle(base, R, Color(0.9, 0.94, 1.0, 0.10))
 		draw_arc(base, R, 0.0, TAU, 56, Color(0.85, 0.9, 1.0, 0.42), 3.0)
 		draw_circle(base + knob, KNOB, Color(0.88, 0.93, 1.0, 0.62 if stick_owner == -1 else 0.85))
 		for k in buttons:

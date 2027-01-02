@@ -83,3 +83,30 @@ Building footprints are synthetic (correct density pattern, invented lots),
 elevations are stylised rather than surveyed LiDAR, and the rail corridors are
 approximate. Named POIs are placed at their real coordinates; massing is
 interpretation, not measurement.
+
+## What the running build actually loads
+
+`CityData.load_city()` authors the vectors above, then merges `data/geo/osm.geojson`
+**if that file exists**. It is not in the repository and `tools/fetch_osm.py` (named in
+the `city_data.gd` header) is not either, so today's build is the authored model alone:
+48 named roads, 22 avenue/crossrow name lines, 15 parks, 38 places, 30 districts, 7
+named watercourses - and every building generated from density hubs. That is the reason
+the city looks empty: there is no footprint data to place, not a rendering fault.
+
+To make it real, two pieces are needed and both are outside the game:
+
+1. A GeoJSON with `kind: "building"` polygons (plus `height`/`levels`), which is what an
+   Overpass or Geofabrik extract yields. The sandbox this project is built in can only
+   reach github.com, codeload, api.github.com, npmjs and pypi, so Overpass and
+   Geofabrik cannot be fetched from here - the file has to be dropped into
+   `data/geo/osm.geojson` from outside.
+2. `_merge_geojson()` currently ingests water, roads, parks and POIs only. A building
+   branch plus a footprint emitter that replaces the procedural lots inside the polygon
+   envelope is the work on this side, and it is small once a sample file exists.
+
+## Labels
+
+HUD street/place labels are projected in screen space from the same named data (see
+`PlaceLabels` in `scripts/hud.gd`) rather than authored separately, so a label cannot
+appear for something the map does not actually name. `tools/label_check.gd` asserts the
+table stays populated and every entry is named and finite.

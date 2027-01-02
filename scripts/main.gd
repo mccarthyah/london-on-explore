@@ -284,6 +284,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				hud.toggle_ui()
 			KEY_J:
 				hud.toggle_touch()
+			KEY_L:
+				hud.toggle_labels()
 			KEY_M:
 				tour = false
 				player.enabled = true

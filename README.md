@@ -200,6 +200,30 @@ triangle as TSV; `tools/render_preview.py` rasterises that into the top-down
 maps (pure stdlib — no PIL, no numpy, no GPU). It is how the city was verified
 without a display.
 
+## Street and place labels
+
+Press `L`. `PlaceLabels` in `scripts/hud.gd` projects named roads, avenue and crossrow
+name lines, parks, watercourses, places and districts into screen space and draws them
+into one Control - not `Label3D`, which would mean a text mesh and font atlas per name on
+a phone, and cannot declutter in screen space anyway. Labels are sorted by class priority
+then distance, capped at 14 on screen, and a label is skipped if its text box would
+overlap one already drawn. Sizes scale with distance and everything fades past its
+class's range, so the 401 stays legible from far out while a local street does not shout.
+
+Nothing is invented: the label set is built from the names `CityData` already carries, and
+`tools/label_check.gd` fails the build if that table empties out or gains unnamed or
+off-world entries. Current inventory: 175 labels (2 motorways, 56 arterials, 22 avenues,
+15 parks, 38 places, 30 districts, 7 watercourses).
+
+## Touch safe zone
+
+The thumbstick captures touches out to `1.85 x` the drawn ring radius, and a further
+`96 px` annulus beyond that is *claimed but inert*. Without it, a thumb that lands just
+outside the stick - extremely common on a 390 px wide phone - started a look drag, so
+aiming the stick at the ground spun the view. Buttons are resolved before the inert ring,
+otherwise the ring would sit on BOOST and MODE and eat their taps; `tools/touch_test.gd`
+asserts both properties.
+
 ## Why the ground had no texture
 
 The shader was never the problem. Land colour came from `_ground_base()`, which

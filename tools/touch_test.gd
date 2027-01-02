@@ -31,6 +31,10 @@ func _drag(idx: int, from: Vector2, to: Vector2) -> InputEvent:
 	return e
 
 
+func push_all() -> void:
+	pass
+
+
 func _initialize() -> void:
 	var pad = load("res://scripts/hud.gd").TouchPad.new()
 	var pl: CityPlayer = CityPlayer.new()
@@ -250,6 +254,47 @@ func _initialize() -> void:
 	else:
 		print("ok dedupe: iOS mouse twin ignored, the stick keeps the finger")
 	pad.push(_up(0, pad.base))
+
+	# 11. the safe zone: a thumb that lands beside the stick must neither move the drone
+	# nor spin the camera - this was the report ("needs more of a safe zone so it does not
+	# affect the camera control")
+	pad.vp_override = Vector2(390, 844)
+	pad._layout()
+	push_all()
+	var yaw0 := pl.yaw
+	var pitch0 := pl.pitch
+	var near_stick: Vector2 = pad.base + Vector2(0.0, float(pad.R) * 1.5)
+	pad.push(_down(11, near_stick))
+	if pl.touch_move.length() <= 0.05:
+		print("FAIL capture: a touch at 1.5R from the stick centre did nothing")
+		fails += 1
+	else:
+		print("ok capture: 1.5R from centre still drives the stick (mag %.2f)" % pl.touch_move.length())
+	pad.push(_up(11, near_stick))
+	pl.touch_move = Vector2.ZERO
+	var ring: Vector2 = pad.base + Vector2(0.0, float(pad.R) * 1.85 + 40.0)
+	pad.push(_down(12, ring))
+	pad.push(_drag(12, ring, ring + Vector2(90.0, 50.0)))
+	if absf(pl.yaw - yaw0) > 0.0005 or absf(pl.pitch - pitch0) > 0.0005:
+		print("FAIL safe zone: a drag %d px outside the stick rotated the camera by %.3f rad"
+			% [40, pl.yaw - yaw0])
+		fails += 1
+	else:
+		print("ok safe zone: touch just outside capture is inert, camera did not move")
+	if pl.touch_move.length() > 0.001:
+		print("FAIL safe zone: an inert touch still produced movement")
+		fails += 1
+	pad.push(_up(12, ring + Vector2(90.0, 50.0)))
+	# a deliberate look drag past the safe ring must still work
+	var far_pt: Vector2 = Vector2(200.0, 300.0)
+	pad.push(_down(13, far_pt))
+	pad.push(_drag(13, far_pt, far_pt + Vector2(120.0, 0.0)))
+	if absf(pl.yaw - yaw0) < 0.01:
+		print("FAIL safe zone swallowed deliberate look drags (yaw delta %.4f)" % (pl.yaw - yaw0))
+		fails += 1
+	else:
+		print("ok look: a drag past the safe ring still steers the camera")
+	pad.push(_up(13, far_pt + Vector2(120.0, 0.0)))
 
 	print("TOUCH TEST %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)

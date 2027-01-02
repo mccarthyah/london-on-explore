@@ -7,6 +7,7 @@ extends Node3D
 ## whole district costs one draw call. Built without threads so the nothreads
 ## web export works.
 
+const PAVED := 0.08
 const CHUNK := 500.0
 const RADIUS := 6
 const FINE := 50.0
@@ -391,13 +392,16 @@ func _emit_strips(st: SurfaceTool, k: Vector2i) -> void:
 			_:
 				col = Color(0.13, 0.13, 0.15, 0.0)
 		var pair := PackedVector2Array([a, b])
+		# alpha 0.08 = "paved" for the city shader, which gives asphalt/concrete a
+		# grain and patchy tar sheen instead of the grass speckle used at 0.0
+		col.a = PAVED
 		# the pale shoulder ribbon is what makes a road legible from 300 m up
-		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + verge, 0.045, Color(0.31, 0.29, 0.24, 0.0))
+		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + verge, 0.045, Color(0.31, 0.29, 0.24, PAVED))
 		Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw, 0.09, col)
 		if cls == "motorway" or cls == "arterial":
-			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), 0.7, 0.13, Color(0.66, 0.62, 0.40, 0.0))
+			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), 0.7, 0.13, Color(0.66, 0.62, 0.40, PAVED))
 		if cls == "rail":
-			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + 3.5, 0.04, Color(0.28, 0.26, 0.22, 0.0))
+			Geo.emit_ribbon(st, pair, Callable(self, "road_callable_cb"), hw + 3.5, 0.04, Color(0.28, 0.26, 0.22, PAVED))
 		if lod_want_car(cls, a, b):
 			_emit_car(st, a, b)
 
@@ -508,8 +512,10 @@ func _street_seg(st: SurfaceTool, ax: float, az: float, bx: float, bz: float, hw
 		return
 	var pair := PackedVector2Array([Vector2(ax, az), Vector2(bx, bz)])
 	var cb := Callable(self, "road_callable_cb")
-	Geo.emit_ribbon(st, pair, cb, hw + 3.0, 0.04, Color(0.28, 0.26, 0.22, 0.0))
-	Geo.emit_ribbon(st, pair, cb, hw, 0.075, col)
+	var paved := col
+	paved.a = PAVED
+	Geo.emit_ribbon(st, pair, cb, hw + 3.0, 0.04, Color(0.28, 0.26, 0.22, PAVED))
+	Geo.emit_ribbon(st, pair, cb, hw, 0.075, paved)
 
 
 func _emit_lot(st: SurfaceTool, bx: float, bz: float, sp: float, boxes: PackedFloat32Array, lod: int) -> void:

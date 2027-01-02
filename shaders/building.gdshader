@@ -16,6 +16,7 @@ uniform float lit_bias : hint_range(0.0, 1.0) = 0.42;
 varying vec2 facade_uv;
 varying vec3 albedo_v;
 varying float role;
+varying float upness;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -26,6 +27,7 @@ float hash12(vec2 p) {
 void vertex() {
 	albedo_v = COLOR.rgb;
 	role = COLOR.a;
+	upness = abs(NORMAL.y);
 	// chunk meshes are baked in world space, so VERTEX is the world position
 	vec2 g = VERTEX.xz;
 	if (abs(NORMAL.x) > abs(NORMAL.z) && abs(NORMAL.x) > abs(NORMAL.y)) {
@@ -44,9 +46,34 @@ void fragment() {
 	vec3 emis = vec3(0.0);
 
 	if (role > 0.84) {
+		// lamp head: self-lit, no surface detail wanted
 		alb = albedo_v;
 		emis = albedo_v * 3.2;
 		rough = 1.0;
+	} else if (role < 0.20) {
+		// The whole landscape is flat vertex colour with no texture maps, which is
+		// why it reads as untextured plastic. Derive detail from world position at
+		// three scales instead of shipping image assets: 28 m field tone shifts,
+		// ~7 m patchiness and ~1 m speckle.
+		float coarse = hash12(floor(facade_uv * 0.035));
+		float patch = hash12(floor(facade_uv * 0.14));
+		float grain = hash12(floor(facade_uv * 1.1));
+		float m = 0.42 * coarse + 0.36 * patch + 0.22 * grain;
+		if (role > 0.05) {
+			// paved: asphalt, concrete shoulders, runways, rail ballast
+			float tar = hash12(floor(facade_uv * 0.22));
+			alb *= mix(0.80, 1.16, 0.45 * grain + 0.55 * tar);
+			rough = mix(0.92, 0.62, tar * tar);
+			emis = vec3(0.0);
+		} else {
+			// natural ground: lawns, fields, parks, river mud
+			alb *= mix(0.82, 1.20, m);
+			alb = mix(alb, vec3(0.26, 0.24, 0.15), 0.16 * patch * patch);
+			alb = mix(alb, vec3(0.10, 0.19, 0.09), 0.12 * grain);
+			rough = 0.95 - 0.05 * coarse;
+		}
+		// roofs and walls sit in the same role band; keep their top faces brighter
+		alb *= mix(0.90, 1.06, upness);
 	} else if (role > 0.20) {
 		float glass = role > 0.5 ? 1.0 : 0.0;
 		vec2 c = vec2(facade_uv.x / win_w, (facade_uv.y - 1.1) / floor_h);

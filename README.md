@@ -47,7 +47,10 @@ http.server`, nginx — all fine.
 | `Esc` | release the pointer |
 
 **Touch / mobile.** On a phone or tablet the HUD switches to on-screen controls
-automatically (`DisplayServer.is_touchscreen_available()`): a thumb stick at the
+automatically. Detection asks the browser for `navigator.maxTouchPoints` and
+`(pointer: coarse)` rather than trusting `DisplayServer.is_touchscreen_available()`
+alone, because iPadOS Safari reports itself as a Macintosh and answers "no
+touchscreen" — which is precisely the device this gets tested on: a thumb stick at the
 bottom left that re-centres wherever you land it, drag anywhere else on the
 canvas to look, and a right-hand cluster — `UP`/`JUMP`, `DOWN`, `BOOST`, `MODE`.
 The minimap moves to the top-right so it never sits under your thumb. Press `J`
@@ -74,6 +77,28 @@ bash tools/publish_pages.sh && git add docs && git commit && git push
 
 The push deploys. Watch it with `gh run watch`. `docs/` is generated — never
 hand-edit it; `tools/publish_pages.sh` wipes and rewrites it.
+
+### Cache-busting (iPhone testing)
+
+There is no service worker in this build — Godot only registers one when the
+preset asks for it — so the things holding a stale build on an iPhone are the
+GitHub Pages CDN (`max-age=600`) and Safari's own cache of the 32 MB wasm.
+`tools/publish_pages.sh` therefore rewrites the exported `index.html` to:
+
+* stamp `window.BUILD_ID` with `git-sha + hash(index.pck) + hash(index.wasm)`, so
+  the id describes the shipped bytes and appears in the Safari tab title and in
+  the in-game readout — you can tell which build you are actually running;
+* append `?v=BUILD_ID` to `index.js` at publish time, and patch `fetch`,
+  `XMLHttpRequest.open` and `AudioWorklet.addModule` so `.js`/`.wasm`/`.pck`
+  requests carry the same query (Godot builds those filenames from the project
+  name, so there is no config hook for it). The loader `<script src>` is *not*
+  rewritten at runtime — changing a loaded script's `src` re-executes it.
+
+The HUD also has a **Nuke caches + reload** button (web builds only): it clears
+`Cache Storage`, unregisters any service workers, and reloads with a fresh
+`?nocache=` timestamp. That is the fast path instead of digging through
+Settings › Apps › Safari › Advanced › Website Data — which, note, clears data for
+every `*.github.io` site you have.
 
 ## How it works
 

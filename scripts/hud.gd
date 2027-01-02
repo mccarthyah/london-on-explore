@@ -25,6 +25,7 @@ var ui_shown := true
 var places_shown := false
 var touch: TouchPad
 var touch_on := false
+var build_id := ""
 
 
 func _ready() -> void:
@@ -88,7 +89,8 @@ func _ready() -> void:
 
 	# phones get the on-screen controls immediately; J reveals them on desktop
 	touch.visible = false
-	if DisplayServer.is_touchscreen_available():
+	build_id = _web_build_id()
+	if _wants_touch():
 		_set_touch(true)
 
 
@@ -129,6 +131,23 @@ func _build_time() -> void:
 	hint.text = "drag to travel through the day - night windows light up on their own"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.7, 0.76, 0.84, 0.8))
+	if OS.has_feature("web") or build_id != "":
+		var rrow := HBoxContainer.new()
+		rrow.add_theme_constant_override("separation", 8)
+		box.add_child(rrow)
+		var rb := Button.new()
+		rb.text = "Nuke caches + reload"
+		rb.custom_minimum_size = Vector2(180, 30)
+		rb.add_theme_font_size_override("font_size", 13)
+		rb.tooltip_text = "Clear Safari/CDN caches and fetch a fresh build"
+		rb.pressed.connect(_hard_reload)
+		rrow.add_child(rb)
+		var ver := Label.new()
+		ver.text = ("build %s" % build_id) if build_id != "" else "local build"
+		ver.add_theme_color_override("font_color", Color(0.72, 0.78, 0.9, 0.8))
+		ver.add_theme_font_size_override("font_size", 12)
+		rrow.add_child(ver)
+
 	box.add_child(hint)
 
 
@@ -187,6 +206,51 @@ func toggle_places() -> void:
 func toggle_ui() -> void:
 	ui_shown = not ui_shown
 	root.visible = ui_shown
+
+
+## JavaScriptBridge only exists in web exports, so it must be reached through
+## Engine or this script fails to parse in the desktop editor.
+func _js(code: String) -> Variant:
+	if not Engine.has_singleton("JavaScriptBridge"):
+		return null
+	var jb: Object = Engine.get_singleton("JavaScriptBridge")
+	return jb.call("eval", code, true)
+
+
+func _web_build_id() -> String:
+	var r: Variant = _js("String(window.BUILD_ID || '')")
+	if r is Dictionary and (r as Dictionary).has("result"):
+		return String((r as Dictionary)["result"])
+	return ""
+
+
+## Whether to show the on-screen controls. is_touchscreen_available() is not
+## enough: iPadOS Safari reports itself as a Macintosh and answers false, which is
+## exactly the device this game gets tested on, so ask the browser instead.
+func _wants_touch() -> bool:
+	if DisplayServer.is_touchscreen_available():
+		return true
+	for f in ["web_ios", "web_android", "mobile"]:
+		if OS.has_feature(f):
+			return true
+	var r: Variant = _js("JSON.stringify({t:(navigator.maxTouchPoints||0),c:window.matchMedia('(pointer: coarse)').matches})")
+	if r is Dictionary and (r as Dictionary).has("result"):
+		var parsed: Variant = JSON.parse_string(String((r as Dictionary)["result"]))
+		if parsed is Dictionary:
+			var d: Dictionary = parsed
+			return float(d.get("t", 0.0)) > 0.0 and bool(d.get("c", false))
+	return false
+
+
+## Clears every browser cache the iPhone will hold onto, then reloads bypassing
+## the URL the CDN already cached.
+func _hard_reload() -> void:
+	if not OS.has_feature("web"):
+		get_tree().reload_current_scene()
+		return
+	_js("if('caches'in window){caches.keys().then(function(k){k.forEach(function(c){caches.delete(c)})})}")
+	_js("if('serviceWorker'in navigator){navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})})}")
+	_js("location.href=location.pathname+'?nocache='+Date.now()")
 
 
 ## Turn the on-screen controls on/off. Touch is on by default for phones and
@@ -410,7 +474,11 @@ class TouchPad extends Control:
 		return "look"
 
 	func _gui_input(e: InputEvent) -> void:
-		# mouse is folded into the same finger table so this is testable on desktop
+		# mouse is folded into the same finger table so this is testable on desktop,
+		# but Godot's web export also synthesises mouse events from touches: ignore
+		# the mouse once real touch is in play or every tap would look twice
+		if (e is InputEventMouseButton or e is InputEventMouseMotion) and player != null and player.is_touch:
+			return
 		var idx := -999
 		var kind := ""
 		var pos := Vector2.ZERO

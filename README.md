@@ -100,6 +100,39 @@ The HUD also has a **Nuke caches + reload** button (web builds only): it clears
 Settings › Apps › Safari › Advanced › Website Data — which, note, clears data for
 every `*.github.io` site you have.
 
+### Am I looking at the new build?
+
+Three independent signals, cheapest first:
+
+1. **The badge.** A small `build <id>` pill sits at the bottom-right of the page,
+   above the canvas. A Home Screen web app has no tab title and no address bar, so
+   this is the only in-app marker. **No badge at all means you are on a pre-stamp
+   build** — the page you loaded predates this script.
+2. **The probe.** <https://mccarthyah.github.io/london-on-explore/build.txt> is one
+   line: `<commit>-<hash of index.pck>w<hash of index.wasm>`. Because it is plain
+   text, it answers "what is the server holding" without any of the game's caching.
+3. **The tab title**, when opened in a normal Safari tab rather than the Home Screen
+   icon: `London on Explore · <build id>`.
+
+The id's leading commit is the commit the payload was built *from*, so it lags the
+deploy commit by one; the `pck`/`wasm` hashes are what identify the shipped bytes.
+
+### Testing on an iPhone
+
+An iOS **Home Screen web app does not revalidate its launch URL** — that, and not
+the CDN, is what keeps an update invisible for 20+ minutes. `sw.js` fixes it going
+forward (`updateViaCache: 'none'` forces the worker to be re-checked on every load,
+and the worker then network-firsts the shell). To get the *first* fresh load:
+
+1. Open it in a normal Safari tab with a query string, which is a cache key the
+   device has never seen: `https://mccarthyah.github.io/london-on-explore/?fresh=1`
+2. Confirm the badge shows the id from `build.txt`.
+3. Only then trust the Home Screen icon: remove it (long-press › Remove Bookmarks),
+   and re-add from that tab via Share › Add to Home Screen.
+
+Deploy propagation itself is fast — a fresh `build.txt` fetch returned a
+`Last-Modified` 6 seconds after the deployment was marked `success`.
+
 ## How it works
 
 Everything is procedural and built in code — there are no mesh assets in the

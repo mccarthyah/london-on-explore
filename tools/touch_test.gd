@@ -157,6 +157,15 @@ func _initialize() -> void:
 				ok = false
 			if rr.end.x > ref.x + 1.0 or rr.end.y > ref.y + 1.0:
 				ok = false
+		# the HIT RECT, not just the drawing surface: a pad that renders at the right
+		# place but whose Control rect stays empty is visible and untappable, which is
+		# exactly the "none of the buttons or joystick work" report
+		var gr: Rect2 = pad.get_global_rect()
+		if gr.size.x < ref.x * 0.9 or gr.size.y < ref.y * 0.9:
+			print("FAIL layout %s: hit rect %s does not cover the screen %s" % [cfg[1], gr, ref])
+			fails += 1
+		else:
+			print("ok hit rect %s covers %s (%s)" % [gr.size, ref, cfg[1]])
 		if not ok:
 			print("FAIL layout %s: base=%s ref=%s buttons=%s" % [cfg[1], b, ref, pad.buttons])
 			fails += 1

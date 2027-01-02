@@ -53,6 +53,13 @@ alone, because iPadOS Safari reports itself as a Macintosh and answers "no
 touchscreen" — which is precisely the device this gets tested on: a thumb stick at the
 bottom left that re-centres wherever you land it, drag anywhere else on the
 canvas to look, and a right-hand cluster — `UP`/`JUMP`, `DOWN`, `BOOST`, `MODE`.
+The pad also reports its own state as a green line at the top-left — `rect`,
+`gui` (touches that reached it through normal GUI picking), `raw` (touches handled by
+the fallback), `src` (which detector decided this is a touch device) and `touch`.
+That exists because a phone screenshot is the only way to debug a device I cannot
+reach: an empty hit rect makes the pad *render* correctly while receiving no input at
+all, which looks identical to "the controls are missing" unless the page tells you.
+
 The minimap moves to the top-right and the clock/reload panel moves to the **left
 edge** (bottom-centre is iOS's home-indicator swipe zone). Layout is portrait-aware:
 sizes scale off the narrow axis, buttons stack in a column when the phone is upright,

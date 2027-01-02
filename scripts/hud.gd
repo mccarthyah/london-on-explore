@@ -27,6 +27,7 @@ var time_slider: HSlider
 var reload_btn: Button
 var hint_lbl: Label
 var _probe_left := 1.0
+var touch_src := "?"
 var ui_shown := true
 var places_shown := false
 var touch: TouchPad
@@ -235,16 +236,23 @@ func _web_build_id() -> String:
 ## exactly the device this game gets tested on, so ask the browser instead.
 func _wants_touch() -> bool:
 	if DisplayServer.is_touchscreen_available():
+		touch_src = "ds"
 		return true
 	for f in ["web_ios", "web_android", "mobile"]:
 		if OS.has_feature(f):
+			touch_src = f
 			return true
 	var r: Variant = _js("JSON.stringify({t:(navigator.maxTouchPoints||0),c:window.matchMedia('(pointer: coarse)').matches})")
 	if r is Dictionary and (r as Dictionary).has("result"):
 		var parsed: Variant = JSON.parse_string(String((r as Dictionary)["result"]))
 		if parsed is Dictionary:
 			var d: Dictionary = parsed
-			return float(d.get("t", 0.0)) > 0.0 and bool(d.get("c", false))
+			if float(d.get("t", 0.0)) > 0.0 and bool(d.get("c", false)):
+				touch_src = "js"
+				return true
+			touch_src = "js0"
+			return false
+	touch_src = "none"
 	return false
 
 
@@ -267,6 +275,9 @@ func _set_touch(on: bool) -> void:
 	touch_on = on
 	touch.visible = on
 	touch.active = on
+	touch.diag_src = touch_src
+	if player != null:
+		player.touch_layer_on = on
 	if player != null:
 		player.look_from_raw_touch = not on
 	var vs: Vector2 = get_viewport().get_visible_rect().size
@@ -324,6 +335,35 @@ func _input(e: InputEvent) -> void:
 	# still receive the same touch
 	if not touch_on and (e is InputEventScreenTouch or e is InputEventScreenDrag):
 		_set_touch(true)
+		# a device that only ever produced mouse-compatible events would never get
+		# here from a tap, so seed the pad as soon as the layer is forced on
+	if touch_on and touch != null and touch.gui_hits == 0:
+		# safety net: drive the pad from raw events until it demonstrably receives
+		# GUI input, so a broken pick target cannot brick the controls
+		var idx := -999
+		var kind := ""
+		var pos := Vector2.ZERO
+		if e is InputEventScreenTouch:
+			idx = e.index
+			kind = "down" if e.pressed else "up"
+			pos = e.position
+		elif e is InputEventScreenDrag:
+			idx = e.index
+			kind = "move"
+			pos = e.position
+		elif e is InputEventMouseButton:
+			# iOS Godot can deliver touches as synthesised mouse events only, so the
+			# fallback must cover both or it helps nothing that matters
+			idx = 900
+			kind = "down" if e.pressed else "up"
+			pos = e.position
+		elif e is InputEventMouseMotion and (e.button_mask != 0 or touch.fingers.has(900)):
+			idx = 900
+			kind = "move"
+			pos = e.position
+		if idx != -999:
+			touch.raw_hits += 1
+			touch.handle(idx, kind, pos)
 
 
 func _process(_dt: float) -> void:
@@ -476,6 +516,10 @@ class TouchPad extends Control:
 	var BTN := 94.0
 	var KNOB := 50.0
 	var portrait := false
+	var laid_out := Vector2.ZERO
+	var gui_hits := 0
+	var raw_hits := 0
+	var diag_src := "?"
 	# bottom clearance for the iOS home-indicator swipe zone
 	var M := 26.0
 	const LOOK_SENS := 0.0052
@@ -517,6 +561,17 @@ class TouchPad extends Control:
 
 	func _layout() -> void:
 		var scr := _vp()
+		# _draw() honours a fallback rect, but Control hit-testing uses the control's
+		# ACTUAL rect: with anchors under a CanvasLayer that can stay empty, and the
+		# pad then renders correctly while swallowing no input at all. Visible and
+		# untappable is precisely "none of the buttons or joystick work".
+		if scr != laid_out:
+			laid_out = scr
+			set_anchors_preset(Control.PRESET_TOP_LEFT)
+			offset_left = 0.0
+			offset_top = 0.0
+			offset_right = scr.x
+			offset_bottom = scr.y
 		portrait = scr.y > scr.x * 1.08
 		# scale with the narrow axis: a fixed 236 px stick swallows a 390 px phone
 		R = clampf(scr.x * 0.13, 74.0, 118.0)
@@ -591,8 +646,17 @@ class TouchPad extends Control:
 			pos = e.position
 		else:
 			return
-		_handle(idx, kind, pos)
+		if e is InputEventScreenTouch or e is InputEventScreenDrag:
+			gui_hits += 1
+		handle(idx, kind, pos)
 		accept_event()
+
+	## Also callable from the HUD's _input() when GUI picking never delivers the
+	## touch to this control, so the controls work even if the pick target is wrong.
+	func handle(idx: int, kind: String, pos: Vector2) -> void:
+		if player != null and (idx < 900):
+			player.is_touch = true
+		_handle(idx, kind, pos)
 
 	func _handle(idx: int, kind: String, pos: Vector2) -> void:
 		if kind == "down":
@@ -690,12 +754,19 @@ class TouchPad extends Control:
 
 	func _draw() -> void:
 		_layout()
+		var f := ThemeDB.fallback_font
+		# I cannot see this device, so make the page report its own state: which
+		# detector fired, whether GUI input ever reaches the pad, and what rect it
+		# thinks the screen is. One screenshot then says where the chain is broken.
+		var scr := _vp()
+		var line := "pad  rect %.0fx%.0f  gui %d  raw %d  src %s  touch %d" % [
+			scr.x, scr.y, gui_hits, raw_hits, diag_src, 1 if (player != null and player.is_touch) else 0]
+		draw_string(f, Vector2(8, 18), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.55, 0.95, 0.75, 0.95))
 		var ink := Color(0.92, 0.95, 1.0, 0.9)
 		var soft := Color(0.10, 0.13, 0.18, 0.34)
 		draw_circle(base, R, soft)
 		draw_arc(base, R, 0.0, TAU, 56, Color(0.85, 0.9, 1.0, 0.42), 3.0)
 		draw_circle(base + knob, KNOB, Color(0.88, 0.93, 1.0, 0.62 if stick_owner == -1 else 0.85))
-		var f := ThemeDB.fallback_font
 		for k in buttons:
 			var r: Rect2 = buttons[k]
 			var held := fingers.values().has("btn:" + String(k))

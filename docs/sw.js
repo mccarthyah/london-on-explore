@@ -7,7 +7,7 @@
 // browser to re-check sw.js on every load; the worker then network-firsts the
 // shell and caches the big engine files under a build-versioned key. A new build
 // therefore becomes visible on the next launch instead of the next cache purge.
-const BUILD = "710fd2dd-608999wff9a";
+const BUILD = "bed49aed-b31243wff9a";
 const STORE = "loe-" + BUILD;
 
 self.addEventListener("install", function () {

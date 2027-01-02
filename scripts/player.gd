@@ -27,6 +27,7 @@ var touch_climb := 0.0
 var touch_boost := false
 var is_touch := false
 var look_from_raw_touch := true
+var touch_layer_on := false
 var _jump_req := false
 
 var _pitch_node: Node3D
@@ -127,7 +128,10 @@ func _look(d: Vector2) -> void:
 func _process(delta: float) -> void:
 	if not enabled or world == null:
 		return
-	if not captured and not is_touch and mode == Mode.DRONE:
+	# the pointer-position steering is a desktop convenience only; on a phone the
+	# synthesised mouse position from a tap would drift the camera and look exactly
+	# like "only the camera responds"
+	if not captured and not is_touch and not touch_layer_on and mode == Mode.DRONE:
 		# fallback steering: pointer position pushes the view, centre is a deadzone
 		var m: Vector2 = get_viewport().get_mouse_position()
 		var vp: Vector2 = get_viewport().get_visible_rect().size

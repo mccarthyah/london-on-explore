@@ -15,7 +15,15 @@ that shows this map, credit OpenStreetMap.
 | Feature | Source |
 | --- | --- |
 | City extent / centre | Nominatim: London, Ontario → relation `7485368`, centre `42.9836747, -81.2496068`, bbox lat `42.8245667–43.0730461`, lon `-81.3906556 → -81.1070784` |
-| Thames River centreline | OSM way **`493538528`** (fetched 2026-12-31, `timestamp_osm_base 2026-12-31T21:13:21Z`), downtown reach in `scripts/city_data.gd` |
+| Thames River centreline | OSM ways **`493538528`** + **`814232621`** (name `Thames River`, wikidata `Q2408930`), read with `out geom` on 2027-01-02. The authored line *is* that node geometry, simplified at 55 m: 276 vertices from `-81.3708, 42.9777` west of Sprungdale to `-81.1301, 42.9779` east of Clarke |
+| North Thames River | OSM way **`533822752`** (`out geom`, 2027-01-02), from `43.0195, -81.2515` south to the confluence |
+| Confluence ("The Forks") | OSM node **`1855162312`**, `42.9813663, -81.2574917` - the two branches meet there, north-west of downtown |
+| Highway 401 | OSM ways `683813190, 1306285742, 4208907, 1313019096, 1313420242, 4040156, 1312997310, 1313180237, 31342384, 1498339227, 1395760008, 1313209894` - it swings **south-west** of downtown (lat 42.855-42.883 around -81.25) then climbs north-east; the earlier "straight band north of the city" was wrong |
+| Highway 402 | OSM ways `4054957, 1312763073, 4054954`, lat 42.884-42.907, terminating on the 401 near `-81.23` |
+| Named watercourses | Overpass `waterway` query, bbox `42.94,-81.34,43.03,-81.16`: `Pottersburg Creek` (40382053, 40382037, 40382708), `Stoney Creek` (161082565, 161082552), `Snake Creek` (703518142, 479886347, 60235540), `North Thames River` (40382171) |
+| 23 named neighbourhoods | Overpass place nodes (`place~suburb\|neighbourhood\|quarter`, bbox `42.90,-81.42,43.08,-81.12`), CanVec import - authored at the coordinates OSM records, ids in `data/geo/anchors.json` |
+| Parks | Springbank Park way `28039083`, Victoria Park way `26840210`; the authored rects match the OSM bboxes to five decimals|
+| Street names | Overpass `out tags` queries (downtown `42.968,-81.268,42.992,-81.232` and the east-side corridor) - see `downtown_street_names` / `street_name_corrections` in `data/geo/anchors.json` |
 | River crossings used to orient the model | 17 named bridges, `out center` from Overpass bbox `42.9700,-81.3000,43.0150,-81.2000` (2026-12-31T21:18:20Z) |
 
 Bridge anchors (lat, lon) — these are what make the bend at the Forks, Victoria
@@ -89,20 +97,36 @@ interpretation, not measurement.
 `CityData.load_city()` authors the vectors above, then merges `data/geo/osm.geojson`
 **if that file exists**. It is not in the repository and `tools/fetch_osm.py` (named in
 the `city_data.gd` header) is not either, so today's build is the authored model alone:
-48 named roads, 22 avenue/crossrow name lines, 15 parks, 38 places, 30 districts, 7
-named watercourses - and every building generated from density hubs. That is the reason
-the city looks empty: there is no footprint data to place, not a rendering fault.
+48 named roads, 22 avenue/crossrow name lines, 15 parks, 38 places, 51 districts, 9
+named watercourses and 198 HUD labels - and every building generated from density hubs.
+That is the reason the city looks empty: there is no footprint data to place, not a
+rendering fault.
 
 To make it real, two pieces are needed and both are outside the game:
 
 1. A GeoJSON with `kind: "building"` polygons (plus `height`/`levels`), which is what an
-   Overpass or Geofabrik extract yields. The sandbox this project is built in can only
-   reach github.com, codeload, api.github.com, npmjs and pypi, so Overpass and
-   Geofabrik cannot be fetched from here - the file has to be dropped into
-   `data/geo/osm.geojson` from outside.
+   Overpass or Geofabrik extract yields. Reachability, stated precisely: the *bash* sandbox
+   can only resolve github.com, codeload, api.github.com, npmjs and pypi (`curl` to
+   overpass-api.de fails with `SSL_ERROR_SYSCALL`), but the agent's page-fetch tool does
+   reach Overpass and Nominatim - that is how every OSM anchor above got here. Building
+   footprints are still missing because nobody has transcribed them into
+   `data/geo/osm.geojson` yet, not because the data is unreachable.
 2. `_merge_geojson()` currently ingests water, roads, parks and POIs only. A building
    branch plus a footprint emitter that replaces the procedural lots inside the polygon
    envelope is the work on this side, and it is small once a sample file exists.
+
+## Re-checking the geography
+
+`tools/geo_verify.py` reads `data/geo/anchors.json` (OSM element ids and the coordinates
+they returned) and asserts the authored model still agrees: every OSM freeway sample must
+sit within 1.2 km of an authored vertex, the Thames must pass through the real channel and
+end at the real confluence node, each named place must sit on its OSM node, and the
+proven-absent names (`Yonge Street` - that is Toronto's) must not come back. Run it with
+`python3 tools/geo_verify.py`; it is a plain script, not a Godot scene.
+
+This exists because an earlier revision of this map was authored from recollection and got
+the 402 placed north of the city, roughly 15 km from where OpenStreetMap puts it. Plausible
+is not the same as measured.
 
 ## Labels
 

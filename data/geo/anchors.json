@@ -1,0 +1,467 @@
+{
+ "creeks_in_city": {
+  "names": [
+   "Pottersburg Creek",
+   "Stoney Creek",
+   "Snake Creek",
+   "North Thames River"
+  ],
+  "source": "Overpass waterway query, bbox 42.94,-81.34,43.03,-81.16"
+ },
+ "downtown_street_names": {
+  "residential": [
+   "Belgrave Avenue",
+   "Maitland Street",
+   "Dufferin Avenue",
+   "Wilson Avenue",
+   "Kensington Avenue",
+   "Princess Avenue",
+   "Lorne Avenue",
+   "Peter Street",
+   "Horn Street",
+   "The Ridgeway",
+   "Covent Market Place"
+  ],
+  "secondary": [
+   "York Street",
+   "Stanley Street",
+   "Richmond Street",
+   "Queens Avenue",
+   "Riverside Drive"
+  ],
+  "source": "Overpass way(42.968,-81.268,42.992,-81.232)[highway][name]; out tags",
+  "tertiary": [
+   "Wellington Street",
+   "Thames Street",
+   "Blackfriars Street",
+   "Ridout Street North",
+   "Fullarton Street",
+   "Victoria Bridge",
+   "Carfrae Crescent"
+  ]
+ },
+ "highway_401": {
+  "note": "the 401 swings SOUTH-WEST of downtown (lat 42.85-42.88 around -81.26) then climbs north-east; it is not a straight band across the city",
+  "points": [
+   [
+    -81.27373,
+    42.85526
+   ],
+   [
+    -81.26871,
+    42.86185
+   ],
+   [
+    -81.25604,
+    42.87745
+   ],
+   [
+    -81.2516,
+    42.88301
+   ],
+   [
+    -81.22678,
+    42.91053
+   ],
+   [
+    -81.22554,
+    42.9113
+   ],
+   [
+    -81.22116,
+    42.91503
+   ],
+   [
+    -81.20144,
+    42.93077
+   ],
+   [
+    -81.19004,
+    42.93401
+   ],
+   [
+    -81.18007,
+    42.93641
+   ],
+   [
+    -81.13594,
+    42.94219
+   ],
+   [
+    -81.11054,
+    42.94516
+   ]
+  ],
+  "source": "OSM ways 683813190, 1306285742, 4208907, 1313019096, 1313420242, 4040156, 1312997310, 1313180237, 31342384, 1498339227, 1395760008, 1313209894"
+ },
+ "highway_402": {
+  "note": "the 402 is SOUTH of the built-up city, joining the 401 near -81.24",
+  "points": [
+   [
+    -81.37353,
+    42.88436
+   ],
+   [
+    -81.34269,
+    42.88554
+   ],
+   [
+    -81.26438,
+    42.90377
+   ],
+   [
+    -81.22962,
+    42.90744
+   ]
+  ],
+  "source": "OSM ways 4054957, 1312763073, 4054954"
+ },
+ "neighbourhoods": [
+  {
+   "lat": 43.0021075,
+   "lon": -81.1803421,
+   "name": "Pottersburg",
+   "osm_node": 485248630
+  },
+  {
+   "lat": 43.0279482,
+   "lon": -81.1876856,
+   "name": "The Grove",
+   "osm_node": 485248654
+  },
+  {
+   "lat": 43.036367,
+   "lon": -81.2605703,
+   "name": "Northdale",
+   "osm_node": 485248764
+  },
+  {
+   "lat": 43.0123488,
+   "lon": -81.1478029,
+   "name": "Crumlin",
+   "osm_node": 485248932
+  },
+  {
+   "lat": 43.0210948,
+   "lon": -81.2016058,
+   "name": "Huron Heights",
+   "osm_node": 485249467
+  },
+  {
+   "lat": 43.043175,
+   "lon": -81.2270045,
+   "name": "Fanshawe",
+   "osm_node": 485249472
+  },
+  {
+   "lat": 43.0101105,
+   "lon": -81.2919364,
+   "name": "Medway Heights",
+   "osm_node": 485249502
+  },
+  {
+   "lat": 43.0019688,
+   "lon": -81.1583029,
+   "name": "Nelson Park",
+   "osm_node": 485249540
+  },
+  {
+   "lat": 42.9597218,
+   "lon": -81.2885413,
+   "name": "Berkshire Village",
+   "osm_node": 1993162014
+  },
+  {
+   "lat": 42.96,
+   "lon": -81.2531247,
+   "name": "Cleardale",
+   "osm_node": 1993162015
+  },
+  {
+   "lat": 42.941218,
+   "lon": -81.2520237,
+   "name": "Glendale",
+   "osm_node": 1993162016
+  },
+  {
+   "lat": 42.9672188,
+   "lon": -81.2790785,
+   "name": "Kensal Park",
+   "osm_node": 1993166592
+  },
+  {
+   "lat": 42.9646749,
+   "lon": -81.2672875,
+   "name": "Manor Park",
+   "osm_node": 1993166593
+  },
+  {
+   "lat": 42.958398,
+   "lon": -81.2713467,
+   "name": "Southcrest Estates",
+   "osm_node": 1993166594
+  },
+  {
+   "lat": 42.9510358,
+   "lon": -81.2898857,
+   "name": "Westmount",
+   "osm_node": 1993166595
+  },
+  {
+   "lat": 42.9111061,
+   "lon": -81.2442089,
+   "name": "White Oak",
+   "osm_node": 2012982277
+  },
+  {
+   "lat": 42.9344818,
+   "lon": -81.2082381,
+   "name": "Wilton Grove",
+   "osm_node": 2012982278
+  },
+  {
+   "lat": 42.961559,
+   "lon": -81.2005658,
+   "name": "Glen Cairn Woods",
+   "osm_node": 2015441308
+  },
+  {
+   "lat": 42.9535913,
+   "lon": -81.2365904,
+   "name": "Lockwood Park",
+   "osm_node": 2015451158
+  },
+  {
+   "lat": 42.9551157,
+   "lon": -81.1942846,
+   "name": "Pond Mills",
+   "osm_node": 2015451164
+  },
+  {
+   "lat": 42.9464506,
+   "lon": -81.2413999,
+   "name": "Southdale",
+   "osm_node": 2015451170
+  },
+  {
+   "lat": 42.9827614,
+   "lon": -81.1917097,
+   "name": "Fairmont",
+   "osm_node": 2016927584
+  },
+  {
+   "lat": 42.9722151,
+   "lon": -81.2528765,
+   "name": "Wortley Village",
+   "osm_node": 6856160628
+  }
+ ],
+ "north_thames_river": {
+  "bbox": [
+   42.9813663,
+   43.04233,
+   -81.2689,
+   -81.18244
+  ],
+  "note": "runs from 43.0195 south to the confluence at 42.9814; the earlier minlat-only expectation was wrong because the first query saw only the northern fragment",
+  "source": "OSM ways 533822752 + 40382171 (the reach north of 43.0195)"
+ },
+ "parks": {
+  "Springbank Park": {
+   "bbox": [
+    42.9547471,
+    42.9704795,
+    -81.332959,
+    -81.2923916
+   ],
+   "osm_way": 28039083
+  },
+  "Victoria Park": {
+   "bbox": [
+    42.9870004,
+    42.9908876,
+    -81.2503399,
+    -81.246689
+   ],
+   "osm_way": 26840210
+  }
+ },
+ "pottersburg_creek": {
+  "points": [
+   [
+    -81.1616,
+    43.0257
+   ],
+   [
+    -81.1725,
+    43.0093
+   ],
+   [
+    -81.1844,
+    43.007
+   ]
+  ],
+  "source": "OSM ways 40382053, 40382037, 40382708"
+ },
+ "snake_creek": {
+  "note": "drains north-west London east into the river corridor",
+  "points": [
+   [
+    -81.32967,
+    43.01891
+   ],
+   [
+    -81.32031,
+    43.0172
+   ],
+   [
+    -81.30384,
+    43.01279
+   ]
+  ],
+  "source": "OSM ways 703518142, 479886347, 60235540"
+ },
+ "source": "OpenStreetMap via Nominatim + Overpass, read 2027-01-02; ODbL",
+ "springbank_park": {
+  "bbox": [
+   42.95475,
+   42.97048,
+   -81.33296,
+   -81.29239
+  ],
+  "centre": [
+   -81.29662,
+   42.96251
+  ],
+  "source": "OSM way 28039083"
+ },
+ "stoney_creek": {
+  "note": "tributary of the North Thames in the north-east",
+  "points": [
+   [
+    -81.25305,
+    43.03381
+   ],
+   [
+    -81.24502,
+    43.03972
+   ]
+  ],
+  "source": "OSM ways 161082565, 161082552"
+ },
+ "street_name_corrections": {
+  "orientation_note": "OSM has Adelaide Street as a north-south secondary; the model had it as an east-west arterial, so both names were reassigned",
+  "removed": {
+   "Yonge Street": "Nominatim 'Yonge Street, London, Ontario' -> [] (Toronto name)"
+  },
+  "source": "Overpass out-tags queries, 2027-01-02",
+  "verified_arterials": {
+   "Adelaide Street South": 23393521,
+   "Blackfriars Street": 26445207,
+   "Highbury Avenue North": 25839053,
+   "Queens Avenue": 26445203,
+   "Richmond Street": 25840020,
+   "Ridout Street North": 26764287,
+   "Riverside Drive": 26764841,
+   "Stanley Street": 24236971,
+   "Thames Street": 24498394,
+   "Victoria Bridge": 26774955,
+   "Wellington Street": 23500853,
+   "York Street": 24236970
+  }
+ },
+ "thames_confluence": {
+  "lat": 42.9813663,
+  "lon": -81.2574917,
+  "note": "the north branch joins the Thames here (the Forks, Byron area)",
+  "source": "OSM node 1855162312, shared by ways 493538528, 533822752, 814232621"
+ },
+ "thames_reach": {
+  "east_end": [
+   -81.1301473,
+   42.9779223
+  ],
+  "samples": [
+   [
+    -81.2979215,
+    42.9628766
+   ],
+   [
+    -81.3233703,
+    42.9599873
+   ],
+   [
+    -81.2574917,
+    42.9813663
+   ],
+   [
+    -81.2012923,
+    42.9708491
+   ],
+   [
+    -81.1617726,
+    42.9681211
+   ]
+  ],
+  "source": "OSM ways 493538528 (name=Thames River, wikidata Q2408930) + 814232621",
+  "west_end": [
+   -81.3707865,
+   42.977706
+  ]
+ },
+ "unverified_names": {
+  "list": [
+   "North London",
+   "East London",
+   "West London",
+   "South London",
+   "Coles Town North",
+   "Coles Town South",
+   "Parkdale",
+   "Hyde Park",
+   "Ivey",
+   "University East",
+   "Old Victoria Hospital",
+   "Old East London",
+   "Manhattan"
+  ],
+  "note": "kept because they are real London area names, but no OSM place node came back for them in this extract; do not treat their coordinates as measured; the authored Thames is now OSM node geometry, not invented"
+ },
+ "verified_road_names": [
+  "Adelaide Street South",
+  "Ashland Avenue",
+  "Belgrave Avenue",
+  "Blackfriars Street",
+  "Carfrae Crescent",
+  "Covent Market Place",
+  "Dufferin Avenue",
+  "Fullarton Street",
+  "Highbury Avenue North",
+  "Horn Street",
+  "Kensington Avenue",
+  "King Street",
+  "Lansdowne Avenue",
+  "Lorne Avenue",
+  "Maitland Street",
+  "McCormick Boulevard",
+  "Nelson Street",
+  "Nightingale Avenue",
+  "Peter Street",
+  "Princess Avenue",
+  "Queens Avenue",
+  "Rectory Street",
+  "Richmond Street",
+  "Ridout Street North",
+  "Riverside Drive",
+  "Stanley Street",
+  "Talbot Street",
+  "Thames Street",
+  "The Ridgeway",
+  "Thompson Road",
+  "Trafalgar Street",
+  "Victoria Bridge",
+  "Wellington Street",
+  "Wilson Avenue",
+  "York Street"
+ ]
+}

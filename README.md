@@ -200,6 +200,16 @@ triangle as TSV; `tools/render_preview.py` rasterises that into the top-down
 maps (pure stdlib — no PIL, no numpy, no GPU). It is how the city was verified
 without a display.
 
+## Geography checked against OpenStreetMap
+
+The river, freeways, creeks, parks and named places are pinned to OpenStreetMap element
+ids recorded in `data/geo/anchors.json`, and `python3 tools/geo_verify.py` re-checks the
+authored model against them (47 assertions). The Thames through the city is OSM node
+geometry (`493538528` + `814232621`, simplified at 55 m) rather than a hand-drawn line, so
+the west approach, the dip past Springbank and the east turn below downtown are the real
+channel; the Highway 401 arc south-west of the core is likewise from measured way samples.
+See `DATA.md` for the element ids and for what is still authored by hand.
+
 ## Street and place labels
 
 Press `L`. `PlaceLabels` in `scripts/hud.gd` projects named roads, avenue and crossrow

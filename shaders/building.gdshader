@@ -57,6 +57,17 @@ void fragment() {
 		alb = albedo_v * 0.60;
 		rough = 1.0;
 		spec = 0.0;
+	} else if (role >= 0.11 && role < 0.20) {
+		// rooftops. They used to fall through to the terrain branch, so every flat
+		// roof was rendered as dirt with green speckle - which is a large part of why
+		// close-up buildings looked "built all wrong". Membrane + gravel ballast.
+		float seam = hash12(floor(facade_uv * 0.115));
+		float grit = hash12(floor(facade_uv * 3.4));
+		alb = albedo_v * mix(0.86, 1.10, 0.55 * seam + 0.45 * grit);
+		alb = mix(alb, vec3(0.19, 0.19, 0.21), 0.16 * seam);
+		rough = mix(0.88, 0.70, seam);
+		spec = 0.12;
+		emis = vec3(0.0);
 	} else if (role < 0.20) {
 		// The whole landscape is flat vertex colour with no texture maps, which is
 		// why it reads as untextured plastic. Derive detail from world position at

@@ -200,6 +200,31 @@ triangle as TSV; `tools/render_preview.py` rasterises that into the top-down
 maps (pure stdlib — no PIL, no numpy, no GPU). It is how the city was verified
 without a display.
 
+## Why the ground had no texture
+
+The shader was never the problem. Land colour came from `_ground_base()`, which
+returned one grey for every urban cell, so no amount of procedural noise could create
+structure that was not in the data. Each chunk now builds a 20 m raster of
+"distance to the nearest paved surface" from the exact street geometry it is about to
+draw, and ground colour is chosen by surface type - carriageway, sidewalk, lot
+frontage, block interior - with the block interior picking one parcel identity
+(parking, lawn, gravel, hardstanding) that holds across the whole block. Headless
+check: `tools/role_check.gd` measures the albedo standard deviation of the emitted
+mesh per chunk (35-54 % with ~48 distinct levels, versus a single value before).
+
+`tools/render_preview.py` mirrors the old flat table and is now knowingly divergent
+for ground swatches; treat role_check as authoritative.
+
+## Why buildings used to look wrong up close
+
+Two real bugs, both visible in the phone screenshots. Roofs carried the terrain role,
+so every flat rooftop was rendered as dirt with green speckle; they now have their own
+role band (`ROOF = 0.14` -> membrane and gravel ballast) and a parapet lip. And the
+tower generator reached 160 m tall with podiums 1.75x the tower footprint, which merged
+every block into one concrete slab in a city whose tallest building is about 80 m.
+Heights, setbacks and per-cell counts now follow that, and `role_check.gd` fails the
+build if facade geometry exceeds 92 m.
+
 ## Why shadows are baked
 
 The drop shadows under buildings, trees and lamps are dark polygons emitted into

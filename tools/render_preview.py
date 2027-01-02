@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Rasterise build/preview.tsv into top-down PNGs (pure stdlib, no PIL/numpy).
+"""
+NOTE: the in-game ground palette is now chosen from a per-chunk paved-proximity
+raster (sidewalk / frontage / block interior) that this offline mirror does not
+model, so its ground swatches are indicative only. The real regression check for
+"the ground is grey" is tools/role_check.gd, which measures the albedo spread of
+the emitted chunk mesh.
+Rasterise build/preview.tsv into top-down PNGs (pure stdlib, no PIL/numpy).
 
     tools/dump_preview.gd  ->  build/preview.tsv  ->  tools/render_preview.py
 

@@ -276,6 +276,7 @@ func _set_touch(on: bool) -> void:
 	touch.visible = on
 	touch.active = on
 	touch.diag_src = touch_src
+	touch.block = []
 	if player != null:
 		player.touch_layer_on = on
 	if player != null:
@@ -335,40 +336,31 @@ func _input(e: InputEvent) -> void:
 	# still receive the same touch
 	if not touch_on and (e is InputEventScreenTouch or e is InputEventScreenDrag):
 		_set_touch(true)
-		# a device that only ever produced mouse-compatible events would never get
-		# here from a tap, so seed the pad as soon as the layer is forced on
-	if touch_on and touch != null and touch.gui_hits == 0:
-		# safety net: drive the pad from raw events until it demonstrably receives
-		# GUI input, so a broken pick target cannot brick the controls
-		var idx := -999
-		var kind := ""
-		var pos := Vector2.ZERO
-		if e is InputEventScreenTouch:
-			idx = e.index
-			kind = "down" if e.pressed else "up"
-			pos = e.position
-		elif e is InputEventScreenDrag:
-			idx = e.index
-			kind = "move"
-			pos = e.position
-		elif e is InputEventMouseButton:
-			# iOS Godot can deliver touches as synthesised mouse events only, so the
-			# fallback must cover both or it helps nothing that matters
-			idx = 900
-			kind = "down" if e.pressed else "up"
-			pos = e.position
-		elif e is InputEventMouseMotion and (e.button_mask != 0 or touch.fingers.has(900)):
-			idx = 900
-			kind = "move"
-			pos = e.position
-		if idx != -999:
-			touch.raw_hits += 1
-			touch.handle(idx, kind, pos)
+	if touch_on and touch != null:
+		# the pad is the sole owner of touch semantics, and it is fed here rather than
+		# through GUI picking so that one coordinate space governs both drawing and
+		# hit zones; a Control rect that lags an orientation change used to silently
+		# turn the whole pad into an invisible no-op
+		touch.push(e)
+
+
+func _sync_pad_block() -> void:
+	## The pad resolves geometry through _vp() while its presets are real Controls;
+	## publish the panel rect to the pad so the two agree every frame.
+	if touch == null:
+		return
+	var rects: Array[Rect2] = []
+	if touch_on and time_panel != null and time_panel.visible:
+		var gr: Rect2 = time_panel.get_global_rect()
+		if gr.size.x > 1.0:
+			rects.append(gr.grow(6.0))
+	touch.block = rects
 
 
 func _process(_dt: float) -> void:
 	if player == null or world == null:
 		return
+	_sync_pad_block()
 	touch.player = player
 	# JavaScriptBridge returns nothing when queried from _ready; poll until the
 	# page has answered so the HUD can name the build the phone actually loaded
@@ -520,14 +512,23 @@ class TouchPad extends Control:
 	var gui_hits := 0
 	var raw_hits := 0
 	var diag_src := "?"
+	var seen_screen := 0
+	## Rects owned by real Controls (the clock presets, the reload button). Without
+	## this the same touch that pressed Noon also began a look drag, so the UI
+	## appeared to hijack the camera.
+	var block: Array[Rect2] = []
 	# bottom clearance for the iOS home-indicator swipe zone
 	var M := 26.0
 	const LOOK_SENS := 0.0052
 	const DEAD := 0.16
 
 	func _ready() -> void:
-		set_anchors_preset(Control.PRESET_FULL_RECT)
-		mouse_filter = Control.MOUSE_FILTER_STOP
+		# deliberately outside GUI picking: drawing resolves through _vp(), and if the
+		# control's own rect disagreed with it - empty on the first frames, or still the
+		# pre-rotation size after an orientation change - the pad rendered in the right
+		# place while hit-testing somewhere else. Visible controls that receive no input
+		# is precisely "none of the buttons or joystick work".
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		focus_mode = Control.FOCUS_NONE
 		_layout()
 
@@ -535,13 +536,23 @@ class TouchPad extends Control:
 	## frames. Layout from that and every control lands at negative coordinates -
 	## invisible, and with every touch falling through to the look zone, which is
 	## exactly the "I can only rotate the camera" report.
+	## Test seam: force a viewport without a real window resize (headless cannot
+	## rotate). Never set by the game.
+	var vp_override := Vector2.ZERO
+
+
 	func _vp() -> Vector2:
-		var sz := size
-		if sz.x >= 80.0 and sz.y >= 80.0:
-			return sz
+		if vp_override.x >= 80.0 and vp_override.y >= 80.0:
+			return vp_override
+		# window before control size: after a rotation the control can keep reporting
+		# the old portrait rect, and sizing the stick off that drops it below a
+		# landscape screen - "movement joystick now missing from landscape"
+		var sz := Vector2.ZERO
 		var win := get_window()
 		if win != null:
 			sz = win.get_visible_rect().size
+		if sz.x < 80.0 or sz.y < 80.0:
+			sz = size
 		if sz.x < 80.0 or sz.y < 80.0:
 			var ds: Vector2 = DisplayServer.window_get_size()
 			if ds.x > 80.0 and ds.y > 80.0:
@@ -561,23 +572,16 @@ class TouchPad extends Control:
 
 	func _layout() -> void:
 		var scr := _vp()
-		# _draw() honours a fallback rect, but Control hit-testing uses the control's
-		# ACTUAL rect: with anchors under a CanvasLayer that can stay empty, and the
-		# pad then renders correctly while swallowing no input at all. Visible and
-		# untappable is precisely "none of the buttons or joystick work".
-		if scr != laid_out:
-			laid_out = scr
-			set_anchors_preset(Control.PRESET_TOP_LEFT)
-			offset_left = 0.0
-			offset_top = 0.0
-			offset_right = scr.x
-			offset_bottom = scr.y
 		portrait = scr.y > scr.x * 1.08
-		# scale with the narrow axis: a fixed 236 px stick swallows a 390 px phone
-		R = clampf(scr.x * 0.13, 74.0, 118.0)
-		BTN = clampf(minf(scr.x, scr.y) * 0.115, 66.0, 104.0)
+		# both widgets scale off the SHORT axis so an iPhone on its side (844 x 390)
+		# gets the same usable stick as one held upright instead of one twice the
+		# height of the screen
+		var narrow := minf(scr.x, scr.y)
+		R = clampf(narrow * 0.19, 58.0, 104.0)
+		BTN = clampf(narrow * 0.17, 56.0, 86.0)
 		KNOB = R * 0.42
-		M = 26.0
+		# clearance for the home indicator, and so MODE clears the build badge
+		M = 54.0
 		base = Vector2(R + 46.0, scr.y - R - M - 22.0)
 		# explicit gaps: without them the padding in _zone() makes neighbouring
 		# buttons overlap, and a tap on BOOST lands on UP
@@ -619,44 +623,55 @@ class TouchPad extends Control:
 				return "btn:" + String(k)
 		return "look"
 
-	func _gui_input(e: InputEvent) -> void:
-		# mouse is folded into the same finger table so this is testable on desktop,
-		# but Godot's web export also synthesises mouse events from touches: ignore
-		# the mouse once real touch is in play or every tap would look twice
-		if (e is InputEventMouseButton or e is InputEventMouseMotion) and player != null and player.is_touch:
-			return
+	## The single entry point for pad input. Returns true when the event was consumed.
+	func push(e: InputEvent) -> bool:
 		var idx := -999
 		var kind := ""
 		var pos := Vector2.ZERO
+		var screen := false
 		if e is InputEventScreenTouch:
 			idx = e.index
 			kind = "down" if e.pressed else "up"
 			pos = e.position
+			screen = true
 		elif e is InputEventScreenDrag:
 			idx = e.index
 			kind = "move"
 			pos = e.position
+			screen = true
 		elif e is InputEventMouseButton:
 			idx = 900
 			kind = "down" if e.pressed else "up"
 			pos = e.position
-		elif e is InputEventMouseMotion and e.button_mask != 0:
+		elif e is InputEventMouseMotion and (e.button_mask != 0 or fingers.has(900)):
 			idx = 900
 			kind = "move"
 			pos = e.position
 		else:
-			return
-		if e is InputEventScreenTouch or e is InputEventScreenDrag:
+			return false
+		if screen:
+			seen_screen = Time.get_ticks_msec()
 			gui_hits += 1
-		handle(idx, kind, pos)
-		accept_event()
-
-	## Also callable from the HUD's _input() when GUI picking never delivers the
-	## touch to this control, so the controls work even if the pick target is wrong.
-	func handle(idx: int, kind: String, pos: Vector2) -> void:
-		if player != null and (idx < 900):
-			player.is_touch = true
+			if player != null:
+				player.is_touch = true
+		elif seen_screen > 0 and Time.get_ticks_msec() - seen_screen < 300:
+			# iOS Godot can emit a synthesised mouse event beside the real touch;
+			# handling both presses the stick and starts a look drag at the same time,
+			# which feels like the joystick fighting the camera
+			return false
+		# only presses are blocked; a stick that slides over the panel must keep
+		# tracking and still release cleanly
+		if kind == "down":
+			for r in block:
+				if r.has_point(pos):
+					return false
+		raw_hits += 1
 		_handle(idx, kind, pos)
+		return true
+
+
+	func _dt_layout() -> void:
+		_layout()
 
 	func _handle(idx: int, kind: String, pos: Vector2) -> void:
 		if kind == "down":

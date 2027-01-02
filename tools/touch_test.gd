@@ -2,7 +2,7 @@
 extends SceneTree
 
 ## Exercises the HUD's touch routing without a device: feed synthetic
-## InputEventScreenTouch / ScreenDrag into TouchPad._gui_input and assert that a
+## InputEventScreenTouch / ScreenDrag into TouchPad.push and assert that a
 ## real CityPlayer ends up with the right movement, climb and yaw values.
 
 
@@ -38,13 +38,14 @@ func _initialize() -> void:
 	root.add_child(pad)
 	pad.player = pl
 	pad.size = Vector2(1440, 810)
+	pad.vp_override = Vector2(1440, 810)
 	pad._layout()
 	var fails := 0
 
 	# 1. thumb lands in the stick zone and pushes forward-left
 	var land: Vector2 = pad.base + Vector2(-40.0, -90.0)
-	pad._gui_input(_down(0, land))
-	pad._gui_input(_drag(0, land, pad.base + Vector2(-70.0, -100.0)))
+	pad.push(_down(0, land))
+	pad.push(_drag(0, land, pad.base + Vector2(-70.0, -100.0)))
 	if pl.touch_move.length() <= 0.1:
 		print("FAIL stick produced no movement")
 		fails += 1
@@ -53,7 +54,7 @@ func _initialize() -> void:
 		fails += 1
 	else:
 		print("ok stick forward=%.2f strafe=%.2f" % [pl.touch_move.y, pl.touch_move.x])
-	pad._gui_input(_up(0, pad.base + Vector2(-70.0, -100.0)))
+	pad.push(_up(0, pad.base + Vector2(-70.0, -100.0)))
 	if pl.touch_move != Vector2.ZERO:
 		print("FAIL stick did not re-centre on release")
 		fails += 1
@@ -62,79 +63,79 @@ func _initialize() -> void:
 
 	# 2. deadzone
 	var tiny: Vector2 = pad.base + Vector2(8.0, 8.0)
-	pad._gui_input(_down(0, tiny))
+	pad.push(_down(0, tiny))
 	if pl.touch_move != Vector2.ZERO:
 		print("FAIL deadzone not honoured")
 		fails += 1
 	else:
 		print("ok deadzone honoured")
-	pad._gui_input(_up(0, tiny))
+	pad.push(_up(0, tiny))
 
 	# 3. drag on empty canvas looks around; yaw must change, pitch too
 	var y0 := pl.yaw
 	var p0 := pl.pitch
 	var a := Vector2(900, 300)
-	pad._gui_input(_down(1, a))
-	pad._gui_input(_drag(1, a, a + Vector2(120, 60)))
+	pad.push(_down(1, a))
+	pad.push(_drag(1, a, a + Vector2(120, 60)))
 	if absf(pl.yaw - y0) < 0.01 or absf(pl.pitch - p0) < 0.001:
 		print("FAIL look drag did not rotate the camera (dyaw=%.4f dpitch=%.4f)" % [pl.yaw - y0, pl.pitch - p0])
 		fails += 1
 	else:
 		print("ok look dyaw=%.3f dpitch=%.3f" % [pl.yaw - y0, pl.pitch - p0])
-	pad._gui_input(_up(1, a + Vector2(120, 60)))
+	pad.push(_up(1, a + Vector2(120, 60)))
 
 	# 4. two fingers: stick and look at once must not fight each other
-	pad._gui_input(_down(0, pad.base))
-	pad._gui_input(_down(2, Vector2(1000, 400)))
-	pad._gui_input(_drag(2, Vector2(1000, 400), Vector2(1040, 400)))
-	pad._gui_input(_drag(0, pad.base, pad.base + Vector2(90.0, 0.0)))
+	pad.push(_down(0, pad.base))
+	pad.push(_down(2, Vector2(1000, 400)))
+	pad.push(_drag(2, Vector2(1000, 400), Vector2(1040, 400)))
+	pad.push(_drag(0, pad.base, pad.base + Vector2(90.0, 0.0)))
 	if pl.touch_move.x <= 0.5:
 		print("FAIL stick ignored while a second finger looked")
 		fails += 1
 	else:
 		print("ok multitouch: stick + look independent")
-	pad._gui_input(_up(0, pad.base + Vector2(90.0, 0.0)))
-	pad._gui_input(_up(2, Vector2(1040, 400)))
+	pad.push(_up(0, pad.base + Vector2(90.0, 0.0)))
+	pad.push(_up(2, Vector2(1040, 400)))
 
 	# 5. climb buttons
 	var r: Rect2 = pad.buttons["UP"]
 	var c := r.position + r.size * 0.5
-	pad._gui_input(_down(3, c))
+	pad.push(_down(3, c))
 	if pl.touch_climb != 1.0:
 		print("FAIL UP button, climb=%.2f" % pl.touch_climb)
 		fails += 1
 	else:
 		print("ok UP climbs")
-	pad._gui_input(_up(3, c))
+	pad.push(_up(3, c))
 	if pl.touch_climb != 0.0:
 		print("FAIL UP stuck on")
 		fails += 1
 	var dr: Rect2 = pad.buttons["DOWN"]
 	var dc := dr.position + dr.size * 0.5
-	pad._gui_input(_down(4, dc))
+	pad.push(_down(4, dc))
 	if pl.touch_climb != -1.0:
 		print("FAIL DOWN button")
 		fails += 1
 	else:
 		print("ok DOWN descends")
-	pad._gui_input(_up(4, dc))
+	pad.push(_up(4, dc))
 	var br: Rect2 = pad.buttons["BOOST"]
 	var bc := br.position + br.size * 0.5
-	pad._gui_input(_down(5, bc))
+	pad.push(_down(5, bc))
 	if not pl.touch_boost:
 		print("FAIL BOOST button")
 		fails += 1
 	else:
 		print("ok BOOST engages")
-	pad._gui_input(_up(5, bc))
+	pad.push(_up(5, bc))
 	if pl.touch_boost:
 		print("FAIL BOOST stuck on")
 		fails += 1
 
 	# 6. taps in the stick's capture radius must never turn into a look
 	var y1 := pl.yaw
-	pad._gui_input(_down(6, pad.base + Vector2(0, -140.0)))
-	pad._gui_input(_drag(6, pad.base + Vector2(0, -140.0), pad.base + Vector2(200, -140.0)))
+	pad.push(_down(6, pad.base + Vector2(0, -140.0)))
+	pad.push(_drag(6, pad.base + Vector2(0, -140.0), pad.base + Vector2(200, -140.0)))
 	if absf(pl.yaw - y1) > 0.0005:
 		print("FAIL stick region leaked into look")
 		fails += 1
@@ -146,7 +147,8 @@ func _initialize() -> void:
 	# Control reported size (0, 0), so base was negative and the pad drew off-screen.
 	var vpr: Vector2 = (root as Viewport).get_visible_rect().size
 	for cfg in [[Vector2(1440, 810), "landscape"], [Vector2(720, 1560), "portrait"], [Vector2(390, 844), "phone-portrait"], [Vector2.ZERO, "unsized"]]:
-		pad.size = cfg[0] as Vector2
+		pad.size = (cfg[0] as Vector2) * 0.37
+		pad.vp_override = cfg[0] as Vector2
 		pad._layout()
 		var ref: Vector2 = pad._vp()
 		var b: Vector2 = pad.base
@@ -157,15 +159,17 @@ func _initialize() -> void:
 				ok = false
 			if rr.end.x > ref.x + 1.0 or rr.end.y > ref.y + 1.0:
 				ok = false
-		# the HIT RECT, not just the drawing surface: a pad that renders at the right
-		# place but whose Control rect stays empty is visible and untappable, which is
-		# exactly the "none of the buttons or joystick work" report
-		var gr: Rect2 = pad.get_global_rect()
-		if gr.size.x < ref.x * 0.9 or gr.size.y < ref.y * 0.9:
-			print("FAIL layout %s: hit rect %s does not cover the screen %s" % [cfg[1], gr, ref])
+		# the pad has no Control hit rect on purpose, so what must be correct is the
+		# zone classifier, evaluated in the same coordinate space as the drawing
+		if String(pad._zone(pad.base)) != "stick":
+			print("FAIL layout %s: stick centre misses the stick zone" % cfg[1])
 			fails += 1
-		else:
-			print("ok hit rect %s covers %s (%s)" % [gr.size, ref, cfg[1]])
+		for k in pad.buttons:
+			var ctr: Vector2 = (pad.buttons[k] as Rect2).get_center()
+			if String(pad._zone(ctr)) != "btn:" + String(k):
+				print("FAIL layout %s: tap at %s resolves to %s, not %s"
+					% [cfg[1], ctr, pad._zone(ctr), k])
+				fails += 1
 		if not ok:
 			print("FAIL layout %s: base=%s ref=%s buttons=%s" % [cfg[1], b, ref, pad.buttons])
 			fails += 1
@@ -182,16 +186,70 @@ func _initialize() -> void:
 		print("ok portrait: stick and buttons do not overlap")
 	# deadzone must not swallow a full-deflection drag
 	pad.size = Vector2(1440, 810)
+	pad.vp_override = Vector2(1440, 810)
 	pad._layout()
 	var deep: Vector2 = pad.base + Vector2(0.0, -float(pad.R) * 2.0)
-	pad._gui_input(_down(7, pad.base))
-	pad._gui_input(_drag(7, pad.base, deep))
+	pad.push(_down(7, pad.base))
+	pad.push(_drag(7, pad.base, deep))
 	if pl.touch_move.y < 0.95:
 		print("FAIL full deflection gives forward=%.2f" % pl.touch_move.y)
 		fails += 1
 	else:
 		print("ok full stick deflection = forward %.2f" % pl.touch_move.y)
-	pad._gui_input(_up(7, deep))
+	pad.push(_up(7, deep))
+
+	# 8. rotation. The control can keep reporting the pre-rotation rect while the
+	# window is already landscape; sizing off the stale rect buried the stick below
+	# a landscape screen - "movement joystick now missing from landscape".
+	pad.size = Vector2(390, 844)
+	pad.vp_override = Vector2(844, 390)
+	pad._layout()
+	if pad._vp() != Vector2(844, 390):
+		print("FAIL rotation: _vp gave %s, expected the landscape 844x390" % pad._vp())
+		fails += 1
+	else:
+		print("ok rotation: viewport follows the window, not the stale control rect")
+	var inl: bool = pad.base.y + pad.R <= 391.0 and pad.base.x - pad.R >= 0.0
+	for k in pad.buttons:
+		var rr2: Rect2 = pad.buttons[k]
+		if rr2.end.y > 391.0 or rr2.end.x > 845.0 or rr2.position.x < 0.0:
+			inl = false
+	if not inl:
+		print("FAIL rotation: controls outside the landscape viewport (base=%s)" % pad.base)
+		fails += 1
+	else:
+		print("ok rotation: stick and buttons fit the landscape viewport")
+	if pad.R > 390.0 * 0.34:
+		print("FAIL sizing: stick radius %.0f is too big for a 390 px tall screen" % pad.R)
+		fails += 1
+	else:
+		print("ok sizing: stick radius %.0f leaves room on a landscape phone" % pad.R)
+	# 9. MODE must clear the home-indicator swipe zone and the build badge
+	pad.vp_override = Vector2(390, 844)
+	pad._layout()
+	var mode: Rect2 = pad.buttons["MODE"]
+	if 844.0 - mode.end.y < 40.0:
+		print("FAIL MODE bottom clearance %.0f px overlaps the iOS gesture area" % (844.0 - mode.end.y))
+		fails += 1
+	else:
+		print("ok MODE clears the gesture area by %.0f px" % (844.0 - mode.end.y))
+	# 10. a synthesised mouse event beside a real touch must not double-press
+	pad.vp_override = Vector2(390, 844)
+	pad._layout()
+	var mdown := InputEventMouseButton.new()
+	mdown.button_index = MOUSE_BUTTON_LEFT
+	mdown.pressed = true
+	mdown.position = pad.base
+	var before: int = pad.fingers.size()
+	pad.push(_down(0, pad.base))
+	pad.push(mdown)
+	if pad.fingers.size() != before + 1:
+		print("FAIL dedupe: touch and its mouse twin tracked %d fingers, expected 1"
+			% (pad.fingers.size() - before))
+		fails += 1
+	else:
+		print("ok dedupe: iOS mouse twin ignored, the stick keeps the finger")
+	pad.push(_up(0, pad.base))
 
 	print("TOUCH TEST %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)

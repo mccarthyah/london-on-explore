@@ -8,13 +8,14 @@ extends Node3D
 ## web export works.
 
 const PAVED := 0.08
+const ROOF := 0.14
 const DECAL := 0.02
 # unit-ish direction shadows fall, for the baked drop quads: the default clock
 # puts the sun in the west, so contact shadows stretch east and slightly south
 const SUN_OFF := Vector2(0.72, 0.34)
 const CHUNK := 500.0
 const RADIUS := 6
-const FINE := 50.0
+const FINE := 34.0
 const FAR_LOD := 4
 const BATCH := 2
 
@@ -187,42 +188,89 @@ func _build_base() -> void:
 func _ground_color(x: float, z: float) -> Color:
 	# alpha 0 = "plain surface" for the city shader; without this the whole
 	# landscape would be shaded as a windowed facade
-	var c := _ground_base(x, z)
+	var c := _ground_base(x, z, _paved_tier(x, z))
 	c.a = 0.0
 	return c
 
 
-func _ground_base(x: float, z: float) -> Color:
+func _ground_base(x: float, z: float, tier: int = 3) -> Color:
 	# Albedo here is deliberately dark and saturated: the sun hits ~1.45 and the
 	# tonemapper lifts the mids, so anything above ~0.30 renders as pale grey.
+	# `tier` is the chunk's paved-proximity raster: 0 carriageway, 1 sidewalk,
+	# 2 lot frontage, 3 block interior. Colour by surface type, not by noise, so the
+	# street grid is legible from altitude - that is what "ground is still just grey"
+	# was really about: the old code returned one grey for all urban land.
 	var kind := masks.open_kind(x, z)
 	var rd := masks.river_at(x, z)
 	var d := masks.density_at(x, z)
 	var nz := Geo.noise(x, z, 130.0, 41)
 	var nz2 := Geo.noise(x, z, 34.0, 7)
+	# parcel identity: a block is either parking, lawn, gravel or hardstanding, and it
+	# stays that way across the whole block instead of flickering per pixel
+	var pk := Geo.hash2(int(floorf(x / 62.0)), int(floorf(z / 62.0)), 17)
+	var pk2 := Geo.hash2(int(floorf(x / 62.0)), int(floorf(z / 62.0)), 89)
 	if kind == 3:
-		return Color(0.20, 0.20, 0.19).lerp(Color(0.13, 0.14, 0.13), nz * 0.5 + 0.5)
-	if kind == 2:
-		return Color(0.09, 0.18, 0.08).lerp(Color(0.15, 0.26, 0.11), nz * 0.5 + 0.5)
-	if kind == 1:
-		return Color(0.08, 0.19, 0.07).lerp(Color(0.16, 0.30, 0.11), nz * 0.5 + 0.5)
+		# institutional / industrial land: concrete yards, not grey void
+		var yard := Color(0.225, 0.22, 0.205).lerp(Color(0.15, 0.155, 0.17), pk * 0.8)
+		if tier == 1:
+			return Color(0.26, 0.255, 0.235)
+		if tier == 0:
+			return yard.darkened(0.3)
+		return yard.lerp(Color(0.12, 0.125, 0.14), 0.35 * pk2)
+	if kind == 2 or kind == 1:
+		# parkland and greenbelt: mown field with lighter fairway bands
+		var g := Color(0.09, 0.19, 0.075).lerp(Color(0.16, 0.29, 0.11), nz * 0.5 + 0.5)
+		var stripe := 0.5 + 0.5 * sin((x + z * 0.35) / 9.0)
+		g = g.lerp(Color(0.20, 0.31, 0.14), 0.22 * stripe)
+		if tier == 1:
+			return g.lerp(Color(0.27, 0.26, 0.24), 0.75)
+		if pk2 > 0.86:
+			return g.lerp(Color(0.24, 0.22, 0.17), 0.55)  # ballfield, car park
+		return g
 	if rd < 34.0:
 		return Color(0.20, 0.17, 0.11).lerp(Color(0.13, 0.12, 0.09), nz2 * 0.5 + 0.5)
 	if rd < 260.0:
 		return Color(0.07, 0.16, 0.06).lerp(Color(0.15, 0.27, 0.10), nz * 0.5 + 0.5)
 	if d < 0.05:
-		var c := Geo.hash2(int(floorf(x / 420.0)), int(floorf(z / 420.0)), 91)
+		# farmland: real parcel lines, so the horizon is a quilt not a plain
 		var fields := [
-			Color(0.20, 0.19, 0.09), Color(0.13, 0.22, 0.09), Color(0.26, 0.24, 0.13),
-			Color(0.11, 0.19, 0.08), Color(0.19, 0.16, 0.10), Color(0.16, 0.24, 0.11),
+			Color(0.21, 0.20, 0.10), Color(0.13, 0.22, 0.09), Color(0.27, 0.25, 0.14),
+			Color(0.11, 0.19, 0.08), Color(0.20, 0.17, 0.11), Color(0.16, 0.24, 0.11),
 		]
-		var f: Color = fields[int(c * 5.99)]
-		return f.lerp(Color(0.13, 0.21, 0.10), nz * 0.3 + 0.25)
+		var fx := int(floorf(x / 240.0))
+		var fz := int(floorf(z / 190.0))
+		var f: Color = fields[int(Geo.hash2(fx, fz, 91) * 5.99)]
+		if Geo.hash2(fx, fz, 5) > 0.72:
+			f = f.lerp(Color(0.08, 0.17, 0.07), 0.8)  # hedge / treeline
+		return f.lerp(Color(0.13, 0.21, 0.10), nz * 0.25 + 0.15)
 	if d < 0.30:
+		# fringe subdivision: big lawns, driveway aprons, cul-de-sac asphalt
 		var rb := Geo.hash2(int(floorf(x / 220.0)), int(floorf(z / 220.0)), 23)
-		return Color(0.11, 0.19, 0.10).lerp(Color(0.19, 0.23, 0.15), rb * 0.6 + nz * 0.2)
-	var b := Geo.hash2(int(floorf(x / 150.0)), int(floorf(z / 150.0)), 5)
-	return Color(0.15, 0.15, 0.14).lerp(Color(0.11, 0.18, 0.12), b * 0.7 + nz2 * 0.2)
+		var lawn := Color(0.105, 0.20, 0.095).lerp(Color(0.185, 0.245, 0.15), rb * 0.6 + nz * 0.2)
+		if tier == 1:
+			return lawn.lerp(Color(0.27, 0.265, 0.245), 0.8)
+		if tier == 0:
+			return Color(0.115, 0.115, 0.13)
+		if tier == 2 and pk > 0.45:
+			return lawn.lerp(Color(0.16, 0.16, 0.175), 0.7)  # driveway
+		return lawn
+	# urban blocks: sidewalk, then a mix of parking, lawn and hardstanding lots
+	var lot := Color(0.145, 0.145, 0.135)
+	if pk > 0.62:
+		lot = Color(0.125, 0.125, 0.145)  # asphalt parking, often with paint
+		if pk2 > 0.7:
+			lot = lot.lerp(Color(0.30, 0.29, 0.22), 0.18)
+	elif pk > 0.30:
+		lot = Color(0.12, 0.20, 0.10)  # garden and yard
+	else:
+		lot = Color(0.205, 0.195, 0.175)  # concrete, gravel, service yard
+	if tier == 0:
+		return Color(0.105, 0.105, 0.118)
+	if tier == 1:
+		return Color(0.255, 0.25, 0.23)
+	if tier == 2:
+		return lot.lerp(Color(0.25, 0.245, 0.225), 0.3)
+	return lot.lerp(Color(0.16, 0.23, 0.14), nz2 * 0.18)
 
 
 # ---------------------------------------------------------------- water
@@ -323,6 +371,85 @@ func _lod(ox: float, oz: float) -> int:
 	return 0
 
 
+# A 20 m raster of "how close is the nearest paved surface", built once per chunk
+# from the exact same street geometry the ribbons use. This is what makes the ground
+# stop looking like one grey sheet: land colour is chosen by frontage vs block
+# interior vs sidewalk, so blocks read as blocks from 100 m up.
+const GN := 25
+const GS := CHUNK / float(GN)
+var _paved: PackedFloat32Array = PackedFloat32Array()
+
+
+func _raster_reset() -> void:
+	_paved.resize(GN * GN)
+	for i in range(_paved.size()):
+		_paved[i] = 3.0
+
+
+func _raster_mark(ax: float, az: float, bx: float, bz: float, hw: float) -> void:
+	var reach := hw + 22.0
+	var i0 := clampi(int((minf(ax, bx) - reach) / GS), 0, GN - 1)
+	var i1 := clampi(int((maxf(ax, bx) + reach) / GS), 0, GN - 1)
+	var j0 := clampi(int((minf(az, bz) - reach) / GS), 0, GN - 1)
+	var j1 := clampi(int((maxf(az, bz) + reach) / GS), 0, GN - 1)
+	for ii in range(i0, i1 + 1):
+		for jj in range(j0, j1 + 1):
+			var px := (float(ii) + 0.5) * GS
+			var pz := (float(jj) + 0.5) * GS
+			var d := Geo.seg_dist(Vector2(px, pz), Vector2(ax, az), Vector2(bx, bz)) - hw
+			var q := jj * GN + ii
+			var tier := 3.0
+			if d < 1.0:
+				tier = 0.0
+			elif d < 6.0:
+				tier = 1.0
+			elif d < 17.0:
+				tier = 2.0
+			if tier < _paved[q]:
+				_paved[q] = tier
+
+
+func _paved_tier(x: float, z: float) -> int:
+	# x, z are world coords; _paved covers the current chunk only. The global base
+	# sheet is built before any chunk raster exists, so treat "no raster" as interior.
+	if _paved.size() != GN * GN:
+		return 3
+	var ix := int(floorf((x - _ras_ox) / GS))
+	var iz := int(floorf((z - _ras_oz) / GS))
+	if ix < 0 or iz < 0 or ix >= GN or iz >= GN:
+		return 3
+	return int(_paved[iz * GN + ix])
+
+
+var _ras_ox := 0.0
+var _ras_oz := 0.0
+
+
+func _raster_prepass(ox: float, oz: float, k: Vector2i, d0: float) -> void:
+	_ras_ox = ox
+	_ras_oz = oz
+	_raster_reset()
+	var arr = _road_buckets.get(k)
+	if arr != null:
+		for st_ in arr:
+			var a: Vector2 = st_["a"]
+			var b: Vector2 = st_["b"]
+			var hw: float = float(st_["hw"])
+			_raster_mark(a.x - ox, a.y - oz, b.x - ox, b.y - oz, hw)
+	var sp := _grid_spacing(maxf(d0, masks.density_at(ox + CHUNK * 0.5, oz + CHUNK * 0.5)))
+	if sp > 0.0:
+		var hw2 := 5.5 if sp < 230.0 else 4.5
+		var i0 := int(floorf(ox / sp))
+		var j0 := int(floorf(oz / sp))
+		var n := int(ceilf(CHUNK / sp)) + 1
+		for ii in range(n + 1):
+			var lz := float(j0 + ii) * sp - oz
+			_raster_mark(-20.0, lz, CHUNK + 20.0, lz, hw2)
+		for jj in range(n + 1):
+			var lx := float(i0 + jj) * sp - ox
+			_raster_mark(lx, -20.0, lx, CHUNK + 20.0, hw2)
+
+
 func _build_chunk(k: Vector2i) -> void:
 	var ox := float(k.x) * CHUNK
 	var oz := float(k.y) * CHUNK
@@ -330,9 +457,10 @@ func _build_chunk(k: Vector2i) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var boxes := PackedFloat32Array()
 	var lod := _lod(ox, oz)
-	_emit_fine_ground(st, ox, oz, lod)
 	_emit_strips(st, k)
 	var d0 := masks.density_at(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
+	_raster_prepass(ox, oz, k, d0)
+	_emit_fine_ground(st, ox, oz, lod)
 	if d0 > 0.045:
 		_emit_blocks(st, ox, oz, d0, boxes, lod)
 	_emit_pois(st, k, boxes)
@@ -573,29 +701,47 @@ func _emit_lot(st: SurfaceTool, bx: float, bz: float, sp: float, boxes: PackedFl
 
 
 func _emit_towers(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r2: float, r3: float, d: float, boxes: PackedFloat32Array) -> void:
-	var count := 2 if r3 > 0.34 else 1
+	## Downtown massing. The old numbers are why close-up looked wrong: 104 m plus a
+	## 1.35x bonus put 160 m monoliths over a city whose tallest building is about 80 m,
+	## and a podium 1.75x the tower footprint merged every tower into its neighbour so a
+	## whole block read as one poured-concrete slab. Now: 3-6 storey podium, 6-15 storey
+	## tower, about one site in fifteen allowed a landmark height, and a parapet lip so a
+	## flat roof has an edge instead of a knife line.
+	var count := 3 if r3 > 0.5 else 2
 	for i in range(count):
-		var jx := (Geo.hash2(int(cx) + i * 37, int(cz), 7) - 0.5) * (sp - 60.0)
-		var jz := (Geo.hash2(int(cz) + i * 53, int(cx), 11) - 0.5) * (sp - 60.0)
+		var jx := (Geo.hash2(int(cx) + i * 37, int(cz), 7) - 0.5) * maxf(sp - 96.0, 8.0)
+		var jz := (Geo.hash2(int(cz) + i * 53, int(cx), 11) - 0.5) * maxf(sp - 96.0, 8.0)
 		var px := cx + jx
 		var pz := cz + jz
 		if masks.river_at(px, pz) < 44.0 or masks.road_clearance(px, pz) < 8.0:
 			continue
-		var tw := lerpf(26.0, 48.0, r1)
-		var td := lerpf(26.0, 46.0, r2)
-		var th := lerpf(30.0, 104.0, pow(Geo.hash2(int(px), int(pz), 23), 1.5)) * clampf(d, 0.8, 1.15)
-		if r3 > 0.80:
-			th *= 1.35
+		var hh := Geo.hash2(int(px), int(pz), 23)
+		var tw := lerpf(18.0, 34.0, r1)
+		var td := lerpf(16.0, 30.0, r2)
+		var th := lerpf(16.0, 38.0, pow(hh, 1.3))
+		if hh > 0.935:
+			th = lerpf(44.0, 62.0, (hh - 0.935) / 0.065)
+		th = minf(th, 64.0)
 		var y := ground_height(px, pz)
-		var podium := lerpf(7.0, 16.0, r2)
+		var podium := lerpf(4.0, 9.0, r2)
 		var stone := Geo.hash2(int(px * 0.7), int(pz * 0.7), 31) > 0.62
 		var wall := Color(0.50, 0.56, 0.60, 0.66) if not stone else Color(0.58, 0.55, 0.48, 0.36)
-		Geo.emit_box(st, px, pz, y - 1.4, y + podium, tw * 1.75, td * 1.65, Color(0.42, 0.41, 0.39, 0.36), Color(0.33, 0.33, 0.34, 0.0))
-		Geo.emit_box(st, px, pz, y + podium - 0.4, y + podium + th, tw, td, wall, Color(0.30, 0.31, 0.33, 0.0))
-		_shadow_quad(st, px, pz, tw * 1.75, td * 1.65, podium + th)
-		if th > 42.0:
-			Geo.emit_box(st, px, pz, y + podium + th, y + podium + th + lerpf(2.0, 9.0, r1), tw * 0.3, td * 0.3, Color(0.36, 0.36, 0.38, 0.0), Color(0.3, 0.3, 0.32, 0.0))
-		_boxes_add(boxes, px, pz, tw * 1.75, td * 1.65, y + podium + th)
+		var pw := minf(tw * 1.14, 54.0)
+		var pd := minf(td * 1.10, 48.0)
+		Geo.emit_box(st, px, pz, y - 9.0, y + podium, pw, pd, Color(0.42, 0.41, 0.39, 0.36), Color(0.33, 0.33, 0.34, ROOF))
+		Geo.emit_box(st, px, pz, y + podium - 0.4, y + podium + th, tw, td, wall, Color(0.30, 0.31, 0.33, ROOF))
+		Geo.emit_box(st, px, pz, y + podium + th - 0.7, y + podium + th + 0.9, tw + 1.1, td + 1.1, wall.darkened(0.16), Color(0.30, 0.31, 0.33, ROOF))
+		_shadow_quad(st, px, pz, pw, pd, podium + th)
+		# rooftop plant: one to three housings, which is what a flat roof is actually
+		# covered with and the main thing that reads as "building" from above
+		var nh := 1 + int(r1 * 2.2)
+		for hi_i in range(nh):
+			var bx := px + (Geo.hash2(int(px) + hi_i * 13, int(pz), 41) - 0.5) * tw * 0.5
+			var bz := pz + (Geo.hash2(int(pz) + hi_i * 17, int(px), 43) - 0.5) * td * 0.5
+			var bh := lerpf(1.2, 3.2, Geo.hash2(int(bx), int(bz), 47))
+			Geo.emit_box(st, bx, bz, y + podium + th - 0.2, y + podium + th + bh,
+				lerpf(2.6, 6.5, r2), lerpf(2.2, 5.0, r1), Color(0.36, 0.36, 0.38, ROOF), Color(0.30, 0.30, 0.32, ROOF))
+		_boxes_add(boxes, px, pz, pw, pd, y + podium + th + 1.0)
 
 
 func _emit_midrise(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, r2: float, boxes: PackedFloat32Array, lod: int) -> void:
@@ -613,11 +759,12 @@ func _emit_midrise(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, 
 		var y := ground_height(px, pz)
 		var brick := Color(0.46, 0.31, 0.24, 0.36).lerp(Color(0.62, 0.58, 0.52, 0.36), Geo.hash2(int(px), int(pz), 5))
 		if lod == 1:
-			Geo.emit_box(st, px, pz, y - 1.0, y + h * 0.6, w * 1.5, d * 1.5, brick, Color(0.28, 0.28, 0.30, 0.0))
+			Geo.emit_box(st, px, pz, y - 5.0, y + h * 0.6, w * 1.5, d * 1.5, brick, Color(0.28, 0.28, 0.30, ROOF))
 		else:
-			Geo.emit_box(st, px, pz, y - 1.0, y + h, w, d, brick, Color(0.28, 0.28, 0.30, 0.0))
+			Geo.emit_box(st, px, pz, y - 5.0, y + h, w, d, brick, Color(0.28, 0.28, 0.30, ROOF))
+			Geo.emit_box(st, px, pz, y + h - 0.6, y + h + 0.8, w + 0.9, d + 0.9, brick.darkened(0.18), Color(0.28, 0.28, 0.30, ROOF))
 			_shadow_quad(st, px, pz, w, d, h)
-			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, 0.0), Color(0.34, 0.34, 0.36, 0.0))
+			Geo.emit_box(st, px, pz, y + h, y + h + 2.2, w * 0.3, d * 0.3, Color(0.4, 0.4, 0.42, 0.0), Color(0.34, 0.34, 0.36, ROOF))
 		_boxes_add(boxes, px, pz, w, d, y + h)
 
 
@@ -668,12 +815,12 @@ func _emit_rows(st: SurfaceTool, bx: float, bz: float, sp: float, r1: float, box
 			if lod == 1:
 				Geo.emit_quad(st, Vector3(px - w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz - d * 0.7), Vector3(px + w * 0.7, y + hgt, pz + d * 0.7), Vector3(px - w * 0.7, y + hgt, pz + d * 0.7), roof)
 			else:
-				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, Color(0.34, 0.32, 0.31, 0.0))
+				Geo.emit_box(st, px, pz, y - 0.5, y + hgt, w, d, wall, Color(0.34, 0.32, 0.31, ROOF))
 				Geo.emit_prism(st, px, pz, y + hgt, y + hgt + lerpf(1.8, 4.2, h1), w * 1.06, d * 1.06, roof, false)
 				_shadow_quad(st, px, pz, w, d, hgt + 2.0)
 				if h1 > 0.62:
 					# attached garage / porch
-					Geo.emit_box(st, px + w * 0.42, pz + d * 0.36, y - 0.4, y + hgt * 0.62, w * 0.42, d * 0.5, wall.darkened(0.12), Color(0.32, 0.30, 0.29, 0.0))
+					Geo.emit_box(st, px + w * 0.42, pz + d * 0.36, y - 0.4, y + hgt * 0.62, w * 0.42, d * 0.5, wall.darkened(0.12), Color(0.32, 0.30, 0.29, ROOF))
 			_boxes_add(boxes, px, pz, w, d, y + hgt + 3.0)
 
 
@@ -687,10 +834,10 @@ func _emit_fringe(st: SurfaceTool, cx: float, cz: float, sp: float, r1: float, r
 	var y := ground_height(px, pz)
 	if r3 > 0.80:
 		# strip mall / big box at the interchange
-		Geo.emit_box(st, px, pz, y - 0.8, y + lerpf(7.0, 12.0, r1), lerpf(40.0, 80.0, r2), lerpf(28.0, 46.0, r3), Color(0.62, 0.61, 0.58, 0.36), Color(0.42, 0.42, 0.44, 0.0))
+		Geo.emit_box(st, px, pz, y - 0.8, y + lerpf(7.0, 12.0, r1), lerpf(40.0, 80.0, r2), lerpf(28.0, 46.0, r3), Color(0.62, 0.61, 0.58, 0.36), Color(0.42, 0.42, 0.44, ROOF))
 		_boxes_add(boxes, px, pz, 60.0, 36.0, y + 12.0)
 	else:
-		Geo.emit_box(st, px, pz, y - 0.5, y + lerpf(4.0, 7.5, r3), lerpf(10.0, 17.0, r1), lerpf(8.0, 13.0, r2), Color(0.60, 0.56, 0.48, 0.36), Color(0.33, 0.31, 0.29, 0.0))
+		Geo.emit_box(st, px, pz, y - 0.5, y + lerpf(4.0, 7.5, r3), lerpf(10.0, 17.0, r1), lerpf(8.0, 13.0, r2), Color(0.60, 0.56, 0.48, 0.36), Color(0.33, 0.31, 0.29, ROOF))
 		_shadow_quad(st, px, pz, 16.0, 12.0, 7.0)
 
 
@@ -720,44 +867,44 @@ func _emit_pois(st: SurfaceTool, k: Vector2i, boxes: PackedFloat32Array) -> void
 			"office", "tower":
 				wall = Color(0.52, 0.58, 0.62, 0.66)
 				Geo.emit_box(st, x, z, y - 1.5, y + h, w, d, wall, roof)
-				Geo.emit_box(st, x, z, y + h, y + h + 5.0, w * 0.35, d * 0.35, Color(0.4, 0.42, 0.45, 0.0), Color(0.25, 0.25, 0.27, 0.0))
+				Geo.emit_box(st, x, z, y + h, y + h + 5.0, w * 0.35, d * 0.35, Color(0.4, 0.42, 0.45, 0.0), Color(0.25, 0.25, 0.27, ROOF))
 			"civic", "library", "museum", "cinema", "historic":
 				wall = Color(0.66, 0.62, 0.54, 0.36) if cls != "historic" else Color(0.42, 0.28, 0.24, 0.36)
-				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, Color(0.32, 0.30, 0.28, 0.0))
+				Geo.emit_box(st, x, z, y - 1.2, y + h, w, d, wall, Color(0.32, 0.30, 0.28, ROOF))
 				if cls == "historic":
-					Geo.emit_prism(st, x, z, y + h, y + h + 9.0, w * 1.03, d * 1.03, Color(0.30, 0.22, 0.19, 0.0))
+					Geo.emit_prism(st, x, z, y + h, y + h + 9.0, w * 1.03, d * 1.03, Color(0.30, 0.22, 0.19, ROOF))
 			"hospital", "college", "university":
 				wall = Color(0.62, 0.61, 0.58, 0.36)
 				Geo.emit_box(st, x, z, y - 1.5, y + h, w, d, wall, roof)
 				Geo.emit_box(st, x + w * 0.7, z, y - 1.5, y + h * 0.45, w * 0.8, d * 0.7, wall, roof)
 			"retail":
-				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.68, 0.67, 0.64, 0.36), Color(0.42, 0.42, 0.44, 0.0))
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.68, 0.67, 0.64, 0.36), Color(0.42, 0.42, 0.44, ROOF))
 			"industrial":
-				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.52, 0.52, 0.50, 0.36), Color(0.44, 0.44, 0.46, 0.0))
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.52, 0.52, 0.50, 0.36), Color(0.44, 0.44, 0.46, ROOF))
 				for i in range(3):
 					Geo.emit_cone(st, x - w * 0.3 + float(i) * w * 0.3, z + d * 0.6, y, h * 0.8, 5.0, Color(0.7, 0.7, 0.68, 0.0), 8)
 			"church":
-				Geo.emit_box(st, x, z, y - 1.0, y + h * 0.45, w, d * 1.5, Color(0.72, 0.70, 0.64, 0.36), Color(0.34, 0.30, 0.28, 0.0))
-				Geo.emit_prism(st, x, z, y + h * 0.45, y + h * 0.62, w * 1.05, d * 1.55, Color(0.36, 0.30, 0.27, 0.0))
+				Geo.emit_box(st, x, z, y - 1.0, y + h * 0.45, w, d * 1.5, Color(0.72, 0.70, 0.64, 0.36), Color(0.34, 0.30, 0.28, ROOF))
+				Geo.emit_prism(st, x, z, y + h * 0.45, y + h * 0.62, w * 1.05, d * 1.55, Color(0.36, 0.30, 0.27, ROOF))
 				Geo.emit_cone(st, x - d * 0.55, z - d * 0.4, y + h * 0.5, h * 0.6, w * 0.30, Color(0.74, 0.72, 0.66, 0.36), 6)
 			"watertower":
 				Geo.emit_cone(st, x, z, y + h * 0.55, h * 0.35, w * 0.75, Color(0.5, 0.5, 0.52, 0.36), 10)
-				Geo.emit_box(st, x, z, y, y + h * 0.6, 3.0, 3.0, Color(0.45, 0.45, 0.47, 0.0), Color(0.45, 0.45, 0.47, 0.0))
+				Geo.emit_box(st, x, z, y, y + h * 0.6, 3.0, 3.0, Color(0.45, 0.45, 0.47, 0.0), Color(0.45, 0.45, 0.47, ROOF))
 			"silo":
 				for i in range(4):
 					Geo.emit_cone(st, x, z + float(i) * 12.0 - 18.0, y, h, 5.5, Color(0.72, 0.70, 0.64, 0.0), 8)
 			"sports":
-				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.56, 0.56, 0.58, 0.36), Color(0.4, 0.4, 0.42, 0.0))
-				Geo.emit_box(st, x, z, y + 0.2, y + 0.5, w * 0.7, d * 0.7, Color(0.16, 0.36, 0.18, 0.0), Color(0.16, 0.36, 0.18, 0.0))
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.56, 0.56, 0.58, 0.36), Color(0.4, 0.4, 0.42, ROOF))
+				Geo.emit_box(st, x, z, y + 0.2, y + 0.5, w * 0.7, d * 0.7, Color(0.16, 0.36, 0.18, 0.0), Color(0.16, 0.36, 0.18, ROOF))
 			"market":
-				Geo.emit_box(st, x, z, y - 0.8, y + h, w, d, Color(0.64, 0.62, 0.56, 0.36), Color(0.5, 0.49, 0.46, 0.0))
+				Geo.emit_box(st, x, z, y - 0.8, y + h, w, d, Color(0.64, 0.62, 0.56, 0.36), Color(0.5, 0.49, 0.46, ROOF))
 				for i in range(4):
-					Geo.emit_box(st, x - w * 0.4 + float(i) * w * 0.27, z, y + h, y + h + 3.0, w * 0.22, d * 0.8, Color(0.72, 0.71, 0.66, 0.0), Color(0.62, 0.62, 0.6, 0.0))
+					Geo.emit_box(st, x - w * 0.4 + float(i) * w * 0.27, z, y + h, y + h + 3.0, w * 0.22, d * 0.8, Color(0.72, 0.71, 0.66, 0.0), Color(0.62, 0.62, 0.6, ROOF))
 			"transit":
-				Geo.emit_box(st, x, z, y - 0.6, y + h, w, d, Color(0.58, 0.55, 0.50, 0.36), Color(0.36, 0.36, 0.38, 0.0))
+				Geo.emit_box(st, x, z, y - 0.6, y + h, w, d, Color(0.58, 0.55, 0.50, 0.36), Color(0.36, 0.36, 0.38, ROOF))
 			"airport":
-				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.60, 0.62, 0.64, 0.66), Color(0.4, 0.41, 0.42, 0.0))
-				Geo.emit_box(st, x, z - d, y - 1.0, y + h * 2.2, 8.0, 8.0, Color(0.55, 0.57, 0.58, 0.36), Color(0.35, 0.35, 0.36, 0.0))
+				Geo.emit_box(st, x, z, y - 1.0, y + h, w, d, Color(0.60, 0.62, 0.64, 0.66), Color(0.4, 0.41, 0.42, ROOF))
+				Geo.emit_box(st, x, z - d, y - 1.0, minf(y + h * 1.6, y + 58.0), 8.0, 8.0, Color(0.55, 0.57, 0.58, 0.36), Color(0.35, 0.35, 0.36, ROOF))
 			"recreation", "cemetery":
 				pass
 			_:

@@ -44,8 +44,11 @@ func _boot() -> void:
 	# start over the core rather than the western parks, and low enough that roofs,
 	# trees and drop shadows have parallax; the previous 110 m over Hyde Park showed
 	# an empty park block first, which read as "flat and barren"
-	player.place(Vector3(-620.0, 0.0, 1180.0), 24.0, -13.0)
-	player.global_position.y = world.surface_y(player.global_position.x, player.global_position.z) + 72.0
+	# south-east of the core on the river, looking north-west at the skyline. The
+	# previous spot sat inside a tower, so much of "buildings are built all wrong"
+	# was literally the inside of a box
+	player.place(Vector3(420.0, 0.0, 1180.0), -20.0, -7.0)
+	player.global_position.y = world.ground_height(420.0, 1180.0) + 78.0
 	_make_train()
 	_build_route()
 	hud = CityHUD.new()
